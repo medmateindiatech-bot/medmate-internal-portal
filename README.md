@@ -74,6 +74,17 @@ Riders go on duty to get trips; pickup needs the pharmacy's code once it uses th
 
 This breaks a running `next dev`. Restart it afterwards.
 
+### Internal staff portal on the Hostinger VPS
+
+https://medmate-ops.189-72-176-127.sslip.io serves only the Control Tower and the Rx desk (`PORTAL_ONLY=tower,review`), for the internal team, with test accounts and demo data. It runs on the Hostinger VPS (`srv2184069.hstgr.cloud`) next to the other sites:
+
+- Code: `/srv/sites/medmate-ops/releases/<commit>`, with `current` pointing at the live one.
+- Service: `medmate-ops` (systemd, user `deploy`, port 3010). Settings in `/srv/sites/medmate-ops/shared/.env` (secrets; never commit).
+- Data: embedded Postgres (PGlite) in `/srv/sites/medmate-ops/data/pg` (`MM_ALLOW_LOCAL_DB=1`).
+- Web: a `medmate-ops.189-72-176-127.sslip.io` block in `/etc/caddy/Caddyfile`; HTTPS is automatic.
+
+To release a new commit: copy `git archive HEAD` to a new `releases/<commit>` folder, then as `deploy` run `npx -y npm@11.19.0 ci && npm run build`. npm 11 is needed because the server's npm 10 rejects the lock file. Then point `current` at it and run `systemctl restart medmate-ops`.
+
 ## Layout
 
 - `src/app/*` — one folder per screen; `src/app/api/*` — the API
