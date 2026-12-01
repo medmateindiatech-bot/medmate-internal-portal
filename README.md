@@ -1,0 +1,94 @@
+# MedMate D2C app (customer app)
+
+Mobile-first Next.js app for MedMate: order medicines from neighbourhood pharmacies, handle prescriptions, pay on delivery and track.
+
+Live at https://medmate-app-246.netlify.app (Netlify site id `bf577418-b755-413a-8335-6fe6d0dea044`). The marketing website is a separate project in `../MedMate-Website`.
+
+**Engineers: read `../MedMate_D2C_App_Architecture.docx` first.** It covers every screen, flow, API and known gap. This version of Next.js has breaking changes, so also read `AGENTS.md`.
+
+## What is real
+
+- **Real, with server checks:** accounts and sessions, data sync across devices, prescription upload and review, the staff desk, order stages, medicine requests, data export and account deletion.
+- **Demo, do not use with real patients:** the live site shows the sign-in code on screen (`OTP_MODE=demo`). Prices, totals, the wallet and order data are trusted from the browser. Pharmacies, stock, selling prices and licence numbers are sample data.
+- **Parked:** the MedMate Assistant home device (`ASSISTANT_ENABLED = false` in `src/lib/assistant.ts`). Its screens and API return 404.
+- **Staff tools (December 2026):** Order Control Tower (`/tower`), pharmacy dashboard (`/store`) and rider app (`/rider`), on PostgreSQL. See below.
+- **Not built:** online payments, a doctor call system, push or SMS to customers, MedMate Premium, real inventory.
+
+## Run
+
+Node.js is installed at `~/.local/node`. Add it to PATH if your shell does not find it.
+
+    npm install
+    npm run dev      # http://localhost:3000, webpack mode
+    npm run build && npm run start
+
+Locally no setup is needed: the sign-in code appears on screen and data is saved in `.data/`. The staff desk is at `/review`, with the local key `medmate-review-dev`. Settings are listed in `.env.example`.
+
+## Data: PostgreSQL
+
+Every record (customers, orders, prescriptions, tower and rider records) lives in PostgreSQL (`src/server/pg.ts`, `db.ts`, `user.ts`).
+
+- **Locally:** an embedded Postgres (PGlite) in `.data/pg`, created on first start. No setup.
+- **On Netlify:** Netlify Database. The migration in `netlify/database/migrations/0001_init` makes Netlify create it on the first deploy that carries it; the app creates its tables on start. Or set `DATABASE_URL` to any Postgres (keep it in an India region).
+- **First start imports the old data once:** locally from `.data/*.json`, on Netlify from the `medmate-*` Netlify Blobs stores. The old files and blobs are left untouched. Marked done in the `app_meta` table (`imported_v1`). To import again (say, after testing a preview while the live site kept writing to Blobs), set `MM_IMPORT_VERSION=v2` and redeploy: customer records are taken only if newer than the database copy, other records only if missing.
+- **No lost updates:** a customer record is saved only if nobody changed it since it was read; a clash returns 409 (the customer app then takes the newer data) and staff actions retry by themselves.
+- **`orders` table:** kept in step with every customer save, so staff screens ask "which orders are live" instead of reading every customer.
+
+## Order Control Tower (`/tower`)
+
+The staff screen that watches every live order and lists only the ones that need a person (spec: "MedMate Order Control Tower Spec").
+
+- **Sign in:** "Sign in with Google" once `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` are set (two-step login is enforced by your Google Workspace policy), or a staff ID and PIN. Accounts and roles come from `TOWER_STAFF`. Locally, four demo accounts show on the sign-in screen: `asha/1111` desk agent (South zone only), `vikram/2222` shift lead, `meera/3333` city manager, `sana/4444` support (view only). A deployment without `TOWER_STAFF` refuses every sign-in.
+- **Sessions:** end 12 hours after sign-in, or after 30 minutes without clicks or typing.
+- **Screens:** Problems queue, Live board, Map, Pharmacies, Riders, Returns, Reports, Shift handover, Activity log, Settings, an order panel with the actions each role may take, and a printable fallback sheet (`/tower/print`).
+- **Problem rules:** `src/server/tower/rules.ts`, E1–E16 from the spec, including cold-chain, wrong delivery codes, rider SOS, customer unreachable, pharmacy paused and rider cash over the limit. Every timer is in Settings.
+- **Actions:** `src/server/tower/service.ts`. Role-checked on the server, limited to the person's city and zones, written to the activity log. A second person approves hand-marked deliveries, credits above the asker's limit and refunds above ₹1,000 (all in Settings).
+- **Settings** (city managers): timers, credit limits, approval amounts, rider cash limit, cities and zones, who works which zones, and which pharmacies use the pharmacy dashboard.
+- **Customer messages:** cancellations, delays, credits and returns put a plain-words message on the order (`mmMsg`), shown on the track page and in Notifications (`src/server/tower/messages.ts`). Internal reasons are never shown.
+- **Masked calls:** "Call customer / pharmacy / rider" connects through Exotel (`EXOTEL_*`); MedMate's number rings the staff member's own phone (from `TOWER_STAFF`) first. Without Exotel settings it runs in test mode and dials nothing. Pharmacy numbers: `PHARMACY_PHONES`.
+- **Instant updates:** `/api/stream` tells staff screens about any change within about a second; screens also refresh every 15 s as a safety net.
+- **Reports:** shift and weekly numbers, problems by type, staff actions, and an orders CSV.
+
+## Pharmacy dashboard (`/store`)
+
+For partner pharmacies, on a tablet at the counter. Turned on store by store in tower Settings ("Pharmacies on the dashboard"); stores not on it keep the old way (MedMate staff confirm by phone). Locally every demo pharmacy is on it; on a deployment none is until a manager ticks it.
+
+- **Accounts:** `PHARMACY_STAFF` (owner, pharmacist, counter; one pharmacy each). Locally each demo pharmacy has `<id>-pharmacist/5555` and `<id>-counter/6666`.
+- **Flow:** new order with a timer (90 s first pharmacy, 60 s next) → accept, decline with a reason, or "an item is short" → packing starts once every pharmacy on the delivery accepted and any prescription is verified → pick list, pharmacist signs off prescription items → "packed and sealed" shows a 4-digit pickup code the rider must say at the counter.
+- **Timers without a scheduled job:** offers are checked whenever a pharmacy, rider or staff screen asks for data (at most every 10 s), so no extra Netlify function runs. A pharmacy that misses 3 offers in 30 minutes is paused for the day and the tower is told.
+- **Open/closed:** the pharmacy, the tower or an automatic pause can close a store for the day; the customer app stops offering it (`/api/stores`).
+
+## Rider app (`/rider`)
+
+Riders go on duty to get trips; pickup needs the pharmacy's code once it uses the dashboard; three wrong delivery codes lock the hand-over until the tower unlocks it; cold-chain parcels show their time left; SOS reaches the tower at once; "customer not answering" starts a wait, then the tower approves taking the sealed parcel back; cash orders stop once a rider holds more than the cash limit until a lead records the deposit. Cold-chain products are listed in `src/lib/compliance.json` (`coldChain`).
+
+## Demo data and tests
+
+- `node scripts/seed-tower-demo.mjs` (with `npm run dev` running) resets a demo customer (+91 9000000777) whose orders show every problem type, a pending prescription and a return. Local only.
+- `npm test` runs the rule and message tests.
+
+## Deploy
+
+    rm -rf .next
+    npx netlify-cli@latest deploy --prod --site bf577418-b755-413a-8335-6fe6d0dea044
+
+This breaks a running `next dev`. Restart it afterwards.
+
+## Layout
+
+- `src/app/*` — one folder per screen; `src/app/api/*` — the API
+- `src/server/*` — server-only rules: sessions, sanitising, orders, prescriptions, requests, storage
+- `src/lib/store.tsx` — all app state, actions and data sync
+- `src/lib/data.ts` — products, pharmacies, pharmacy options, bill, fees and coupons
+- `src/lib/catalogue.json`, `compliance.json` — product list; hidden and prescription-only rules
+- `src/components/ui.tsx` — shared components and the page Guard
+- `src/app/globals.css` — design tokens and type scale
+- `public/products/`, `public/details/` — product photos and detail files
+- `scripts/` — catalogue import from the master sheets
+
+## Rules to keep
+
+- Prescription items can be ordered without a prescription, but the order waits until one is verified on `/review`. Packing is refused until then.
+- Order stages never advance on a timer alone. They move when a pharmacy accepts or packs, a rider picks up or delivers, or staff act; an unanswered pharmacy offer only asks the customer to choose another pharmacy.
+- Only Cash on Delivery is live. UPI and cards show as coming soon.
+- Support and grievance details come from `NEXT_PUBLIC_*` variables. Screens hide a channel that is not set.

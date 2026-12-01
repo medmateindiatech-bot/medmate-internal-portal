@@ -1,0 +1,241 @@
+@import "tailwindcss";
+
+/* Tokens from DESIGN.md (UI kit · design system v1) */
+@theme {
+  --color-forest: #1b3d29;
+  --color-green: #2f7d52;
+  --color-gold: #d9a648;
+  --color-mint: #8fd4a8;
+  --color-green-700: #256b46;
+  --color-mint-300: #bde5cb;
+  --color-mint-200: #d9f0e1;
+  --color-mint-100: #e9f6ee;
+  --color-mint-50: #f4fbf6;
+  /* The one page background for every screen. Sections sit on it as white cards (bg-surface), never as coloured bands. */
+  --color-page: #f4f8f5;
+  --color-surface: #ffffff;
+  --color-gold-ink: #855b0c;
+  --color-gold-200: #f2d996;
+  --color-gold-100: #faedc9;
+  --color-gold-50: #fdf8ea;
+  --color-ink: #14201a;
+  --color-ink-2: #3b4842;
+  --color-muted: #65726b;
+  --color-faint: #838f88; /* 3.1:1+ on white and page: for icons and dividers. Text uses muted (5:1). */
+  --color-line-2: #d5ddd8;
+  --color-line: #e7ece9;
+  --color-surface-3: #edf2ef;
+  --color-surface-2: #f5f8f6;
+  --color-red: #c2392d;
+  --color-red-bg: #fcece9;
+
+  --font-sans: var(--font-outfit), system-ui, sans-serif;
+
+  --shadow-sh1: 0 1px 3px rgb(20 32 26 / 0.06);
+  --shadow-sh2: 0 3px 10px rgb(20 32 26 / 0.1);
+  --shadow-sh3: 0 8px 24px rgb(20 32 26 / 0.16);
+
+  --ease-settle: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+html {
+  background: var(--color-page);
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+   Store and season tints. Variables so dark mode can swap them (light pastel → deep tone).
+--------------------------------------------------------------------------------------------------------------- */
+:root {
+  --tint-blue: #eaf3fb; --acc-blue: #1f5e8c;
+  --tint-peach: #fff1e6; --acc-peach: #a4541b;
+  --tint-pink: #fbeff4; --acc-pink: #9b2f5e;
+  --tint-leaf: #eef4ea;
+  --tint-rose: #fdecec;
+  --focus: var(--color-green);
+  color-scheme: light;
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+   Dark mode (2026-11-18). <html data-theme="dark"> is set before first paint by the script in layout.tsx, from the
+   customer's choice (System / Light / Dark under Account → Appearance).
+   - Surfaces and lines swap to deep green-greys; the brand forest and gold stay as they are.
+   - forest, green and green-700 are both fills and text colours: fills keep the brand colour, text gets a lighter tint.
+   - "Light islands" stay light: gold fills, the hero banners (.keep-light) and every product photo tile, because
+     photos use multiply and would turn black on a dark tile.
+--------------------------------------------------------------------------------------------------------------- */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-page: #0c1410;
+  --color-surface: #131e18;
+  --color-surface-2: #17231d;
+  --color-surface-3: #1e2b24;
+  --color-line: #22312a;
+  --color-line-2: #2f4138;
+  --color-ink: #e6eee9;
+  --color-ink-2: #c0ccc5;
+  --color-muted: #93a299;
+  --color-faint: #6f7e76;
+  --color-mint-50: #12211a;
+  --color-mint-100: #173024;
+  --color-gold-50: #2a2213;
+  --color-gold-100: #3b2f17;
+  --color-gold-200: #5a4720;
+  --color-gold-ink: #e8c47a;
+  --color-red: #ff8a7a;
+  --color-red-bg: #3a1a17;
+  --shadow-sh1: 0 1px 3px rgb(0 0 0 / 0.4);
+  --shadow-sh2: 0 3px 10px rgb(0 0 0 / 0.45);
+  --shadow-sh3: 0 8px 24px rgb(0 0 0 / 0.55);
+  --tint-blue: #142533; --acc-blue: #8cc4ef;
+  --tint-peach: #2e1f14; --acc-peach: #f2b17f;
+  --tint-pink: #2e1722; --acc-pink: #f19cc2;
+  --tint-leaf: #15261a;
+  --tint-rose: #301818;
+  --focus: #8fd4a8;
+}
+/* brand colours as text: lighter tints on dark surfaces */
+:root[data-theme="dark"] .text-forest { color: #d4ecdc; }
+:root[data-theme="dark"] .text-green { color: #6fcf97; }
+:root[data-theme="dark"] .text-green-700 { color: #7fd6a3; }
+:root[data-theme="dark"] .border-green { border-color: #4fae7a; }
+:root[data-theme="dark"] .border-mint-200, :root[data-theme="dark"] .border-mint-300 { border-color: var(--color-line-2); }
+:root[data-theme="dark"] .divide-mint-200 > * + * { border-color: var(--color-line); }
+/* light islands keep their light-mode text colours */
+:root[data-theme="dark"] :is(.bg-gold, .keep-light) :is(.text-forest, .text-green, .text-green-700),
+:root[data-theme="dark"] .bg-gold.text-forest { color: #1b3d29; }
+:root[data-theme="dark"] .keep-light { color: #1b3d29; }
+/* product photo tiles stay light (dimmed) so multiplied photos keep their colours */
+:root[data-theme="dark"] .art-bg { background: linear-gradient(180deg, #e2ede6 0%, #c9ddd0 100%); }
+:root[data-theme="dark"] :has(> img.mix-blend-multiply):not(.art-bg) { background-color: #e7efea; }
+:root[data-theme="dark"] .tint-mint { background: linear-gradient(180deg, #173024 0%, #1c3a2b 100%); }
+:root[data-theme="dark"] .tint-zone { background: linear-gradient(180deg, var(--color-surface) 0%, #173024 100%); }
+:root[data-theme="dark"] .bg-white:not(.keep-light *) { background-color: #f2f6f3; }
+/* calmer map tiles at night */
+:root[data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) saturate(0.35) brightness(0.85); }
+:root[data-theme="dark"] .leaflet-container { background: #17231d; }
+
+/* Keyboard focus: visible on every control (WCAG 2.4.7), only for keyboard users. */
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.brand-zone :focus-visible, .bg-forest :focus-visible, .on-dark :focus-visible { outline-color: var(--color-gold); }
+.keep-light :focus-visible { outline-color: var(--color-forest); }
+
+body {
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 20px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  cursor: pointer;
+}
+
+/* Type scale */
+.t-display { font-weight: 800; font-size: 40px; line-height: 40px; letter-spacing: -0.035em; }
+.t-h1 { font-weight: 700; font-size: 22px; line-height: 26px; letter-spacing: -0.02em; }
+.t-h2 { font-weight: 700; font-size: 20px; line-height: 24px; letter-spacing: -0.02em; }
+.t-hero { font-weight: 700; font-size: 24px; line-height: 28px; letter-spacing: -0.02em; }
+.t-h3 { font-weight: 700; font-size: 17px; line-height: 22px; letter-spacing: -0.01em; }
+.t-title { font-weight: 600; font-size: 15px; line-height: 20px; }
+.t-body { font-weight: 500; font-size: 14px; line-height: 20px; }
+.t-body-s { font-weight: 400; font-size: 13px; line-height: 18px; }
+.t-product { font-weight: 500; font-size: 13px; line-height: 17px; }
+.t-caption { font-weight: 500; font-size: 12px; line-height: 16px; }
+.t-micro { font-weight: 600; font-size: 11px; line-height: 14px; }
+.t-eyebrow { font-weight: 700; font-size: 11px; line-height: 14px; letter-spacing: 0.08em; text-transform: uppercase; }
+.t-tag { font-weight: 800; font-size: 10px; line-height: 16px; }
+.t-price { font-weight: 800; font-size: 14px; line-height: 22px; }
+.t-amount { font-weight: 800; font-size: 18px; line-height: 22px; }
+.t-total { font-weight: 700; font-size: 16px; line-height: 22px; }
+.t-btn { font-weight: 700; font-size: 15px; line-height: 20px; }
+.t-btn-s { font-weight: 700; font-size: 13px; line-height: 16px; }
+
+.tint-zone { background: linear-gradient(180deg, #fff 0%, var(--color-mint-200) 100%); }
+.brand-zone { background: linear-gradient(180deg, var(--color-forest) 0%, var(--color-green-700) 100%); }
+/* Brand tint behind every product image. Photos use multiply so their white backdrop takes the tint. */
+.art-bg { background: linear-gradient(180deg, var(--color-mint-50) 0%, var(--color-mint-200) 100%); }
+.tint-mint { background: linear-gradient(180deg, var(--color-mint-100) 0%, var(--color-mint-200) 100%); }
+
+.press { transition: transform 120ms var(--ease-settle), background-color 200ms var(--ease-settle), color 200ms var(--ease-settle), border-color 200ms var(--ease-settle); }
+.press:active { transform: scale(0.98); }
+
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+
+@keyframes rise { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes sheet { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+.anim-rise { animation: rise 320ms var(--ease-settle); }
+.anim-sheet { animation: sheet 320ms var(--ease-settle); }
+.anim-fade { animation: fade 200ms var(--ease-settle); }
+/* Micro-interactions (2026-11-18). Short, transform/opacity only, all off under prefers-reduced-motion. */
+@keyframes pop { 0% { transform: scale(0.86); opacity: 0; } 60% { transform: scale(1.04); opacity: 1; } 100% { transform: none; } }
+@keyframes bump { 0%, 100% { transform: none; } 40% { transform: scale(1.28); } }
+@keyframes tick { from { transform: translateY(6px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes page-in { from { opacity: 0.35; } to { opacity: 1; } }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes ripple { from { transform: scale(1); opacity: 0.5; } to { transform: scale(1.7); opacity: 0; } }
+.anim-pop { animation: pop 200ms var(--ease-settle); }          /* ADD → stepper, favourite on */
+.anim-bump { animation: bump 260ms var(--ease-settle); }        /* cart count changed */
+.anim-tick { animation: tick 160ms var(--ease-settle); }        /* quantity number changed */
+.anim-page { animation: page-in 180ms ease-out; }               /* every page change; opacity only so fixed bars stay put */
+.anim-check path { stroke-dasharray: 30; stroke-dashoffset: 30; animation: draw 420ms ease-out 180ms forwards; }
+.anim-ripple { position: relative; }
+.anim-ripple::after { content: ""; position: absolute; inset: 0; border-radius: 999px; border: 2px solid var(--color-gold); animation: ripple 700ms ease-out 320ms both; }
+.skeleton { background: linear-gradient(90deg, var(--color-surface-3) 0%, var(--color-surface-2) 45%, var(--color-surface-3) 90%); background-size: 200% 100%; animation: shimmer 1.3s linear infinite; }
+.spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--color-mint-200); border-top-color: var(--color-green); animation: spin 0.9s linear infinite; }
+
+/* Live map: soft pulse behind the rider marker */
+@keyframes rider-pulse { 0% { transform: scale(0.6); opacity: 0.55; } 100% { transform: scale(1.9); opacity: 0; } }
+.rider-pulse { position: relative; }
+.rider-pulse::before { content: ""; position: absolute; inset: 0; border-radius: 999px; background: var(--color-gold); animation: rider-pulse 1.6s ease-out infinite; }
+.rider-pulse > div { position: relative; }
+.leaflet-container { font-family: var(--font-sans); background: var(--color-mint-100); }
+/* Calm the standard street map so the route and pins stand out */
+.leaflet-tile-pane { filter: saturate(0.55) brightness(1.04); }
+.leaflet-control-attribution { font-size: 9px !important; opacity: 0.8; }
+
+/* Splash: wordmark rises in, a gold pulse line draws under it, then the logo gives one soft beat */
+@keyframes splash-in { from { transform: translateY(14px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes splash-beat { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes splash-pop { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05); } }
+@keyframes splash-glow { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: none; } }
+.splash-in { opacity: 0; animation: splash-in 520ms var(--ease-settle) forwards; }
+.splash-beat { stroke-dasharray: 1; stroke-dashoffset: 1; animation: splash-beat 800ms ease-in-out 450ms forwards; }
+.splash-pop { animation: splash-pop 520ms ease-in-out 1300ms; }
+.splash-glow { opacity: 0; animation: splash-glow 900ms ease-out 300ms forwards; }
+@keyframes hd-float { 0% { transform: translate(0, 0) rotate(-10deg) scale(0.92); } 50% { transform: translate(14px, -18px) rotate(8deg) scale(1.06); } 100% { transform: translate(-10px, 10px) rotate(-4deg) scale(1); } }
+.hd-float { animation: hd-float 6s ease-in-out infinite alternate; }
+/* A heartbeat line that draws itself across the top, then fades and starts again. */
+@keyframes hd-ecg { 0% { stroke-dashoffset: 1; opacity: 0; } 10% { opacity: 1; } 70% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+.hd-ecg { color: rgb(255 255 255 / 0.4); stroke-dasharray: 1; stroke-dashoffset: 1; animation: hd-ecg 3.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  /* Every animation and transition becomes instant; content still appears in its final state. */
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  .rider-pulse::before { animation: none; opacity: 0; }
+  .splash-in, .splash-beat, .splash-pop, .splash-glow { animation: none; opacity: 1; stroke-dashoffset: 0; }
+  .hd-float, .hd-ecg { animation: none; }
+  .hd-ecg { stroke-dashoffset: 0; opacity: 1; }
+}
+
+/* Netlify injects a "Powered by Netlify" badge iframe at the edge on this plan. It sits over the bottom-right of every
+   primary button and swallows taps, so it is hidden here. The proper fix is the badge setting (or plan) in the Netlify dashboard. */
+#nl-badge-frame {
+  display: none !important;
+}
+
+/* Printing a bill: the order bill sheet puts a full-length copy of the bill (.print-root) straight under <body>.
+   On screen that copy is hidden; when printing, it is the only thing on the page, uncut by the sheet's scroll area. */
+.print-root { display: none; }
+@media print {
+  @page { margin: 14mm; }
+  body:has(> .print-root) > *:not(.print-root) { display: none !important; }
+  body:has(> .print-root) { background: #fff !important; }
+  .print-root { display: flex !important; flex-direction: column; gap: 12px; width: 100%; color: #000; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .print-root .truncate { overflow: visible; white-space: normal; text-overflow: clip; }
+  .print-root .print-row { break-inside: avoid; }
+}

@@ -1,0 +1,80 @@
+{
+  "updated": "2026-10-29",
+  "note": "Compliance overrides applied on top of catalogue.json by the app (src/lib/data.ts) and the website (../MedMate-Website). Conservative until a pharmacist reviews every product's schedule against current CDSCO lists. See MedMate_Website_Compliance_Review.docx. 2026-10-29: injections listed outside the Injections category, infant milk substitutes and infant foods (IMS Act 1992 bars promoting them), and hospital-only devices are hidden too.",
+  "rx": [
+    "ab64",
+    "ab69",
+    "ab70",
+    "ab71",
+    "ab74",
+    "ab75",
+    "ab76",
+    "ab77",
+    "ab79",
+    "ab80",
+    "ab81",
+    "ab82",
+    "ab83",
+    "ab84",
+    "ab85",
+    "p3",
+    "p6",
+    "p14",
+    "p15"
+  ],
+  "hiddenCategories": [
+    "injection"
+  ],
+  "hidden": {
+    "controlled": [
+      "ab77",
+      "DRS263004",
+      "DRS211706"
+    ],
+    "diseaseClaims": [
+      "DR141788",
+      "DR147030",
+      "DR007542",
+      "DR039178",
+      "DR057919",
+      "DR119952",
+      "DR001826",
+      "DR077859",
+      "DR038323",
+      "DR080153",
+      "DR071065"
+    ],
+    "foodPendingFssai": [
+      "DR001835",
+      "DR058420",
+      "DR117712",
+      "DR117728",
+      "DR123007",
+      "DR148091",
+      "DR116826",
+      "DR149676",
+      "p22",
+      "p42",
+      "p51"
+    ],
+    "injectionsOutsideCategory": [
+      "DRS048435",
+      "DRS056687",
+      "DRS083846",
+      "DRS091216",
+      "DRS164564",
+      "DRS317066",
+      "DRS352322"
+    ],
+    "infantMilkSubstitutes": [
+      "p27",
+      "DR116158",
+      "DR116160"
+    ],
+    "hospitalOnly": [
+      "DR187137"
+    ]
+  },
+  "coldChain": [],
+  "coldChainNote": "Product ids that must stay cold (insulin, vaccines and similar). Riders get a 45-minute limit from the pharmacy fridge. Maintained by the Head of Pharmacy."
+}

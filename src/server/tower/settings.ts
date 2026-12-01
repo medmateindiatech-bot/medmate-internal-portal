@@ -1,0 +1,134 @@
+import { dbGet, dbSet } from "../db";
+import { HttpError } from "../http";
+import { PHARMACIES } from "@/lib/data";
+import { TIMERS, type Timers } from "./rules";
+import { listStaff, type Role, type Staff } from "./staff";
+
+/**
+ * Control tower settings, changed by a city manager on the Settings screen (spec item 14) instead of in code:
+ * timers, credit limits, approval thresholds, the rider cash limit, cities and their zones (items 9 and 17), and
+ * which city or zones each person works. Stored as one record ("tower" / "settings"); anything not saved yet uses
+ * the defaults below. Every change is in the activity log with the person's name.
+ */
+export type Zone = { id: string; name: string; pharmacies: string[] };
+export type City = { id: string; name: string; zones: Zone[] };
+export type Scope = { city?: string; zones?: string[] };
+export type Settings = {
+  timers: Timers;
+  creditLimit: { agent: number; lead: number; manager: number };
+  /** Above these a second person must approve (spec: refunds above ₹1,000; every hand-marked delivery). */
+  approvals: { refundAbove: number; handDelivered: boolean };
+  /** Cash a rider may hold before cash-on-delivery trips stop being offered to them. */
+  riderCashLimit: number;
+  cities: City[];
+  /** Per staff id. No entry = every city; a city with no zones = the whole city. */
+  scopes: Record<string, Scope>;
+  /**
+   * Pharmacies that take orders on the pharmacy dashboard (offers with timers, accept/decline, packing sign-off).
+   * The others keep the old way (MedMate staff confirm by phone), so turning the dashboard on is store by store.
+   */
+  dashboardStores: string[];
+  updatedAt?: number;
+  updatedBy?: string;
+};
+
+export const DEFAULT_SETTINGS: Settings = {
+  timers: TIMERS,
+  creditLimit: { agent: 50, lead: 200, manager: 500 },
+  approvals: { refundAbove: 1000, handDelivered: true },
+  riderCashLimit: 2000,
+  cities: [
+    { id: "blr", name: "Bengaluru", zones: [
+      { id: "blr-south", name: "South", pharmacies: ["hf", "ss", "lp", "na"] },
+      { id: "blr-east", name: "East", pharmacies: ["jm", "cc", "mk"] },
+    ] },
+    { id: "hyd", name: "Hyderabad", zones: [] },
+  ],
+  // Local demo: the desk agent works South only, so zone limits can be seen working.
+  scopes: { asha: { city: "blr", zones: ["blr-south"] }, vikram: { city: "blr" }, meera: { city: "blr" } },
+  // Locally every demo pharmacy uses the dashboard; on a deployment none does until a manager turns it on.
+  dashboardStores: process.env.NETLIFY || process.env.NODE_ENV === "production" ? [] : PHARMACIES.map((p) => p.id),
+};
+
+export async function getSettings(): Promise<Settings> {
+  const s = await dbGet<Partial<Settings>>("tower", "settings");
+  return {
+    ...DEFAULT_SETTINGS, ...s,
+    timers: { ...DEFAULT_SETTINGS.timers, ...(s?.timers ?? {}) },
+    creditLimit: { ...DEFAULT_SETTINGS.creditLimit, ...(s?.creditLimit ?? {}) },
+    approvals: { ...DEFAULT_SETTINGS.approvals, ...(s?.approvals ?? {}) },
+  };
+}
+
+const num = (v: unknown, min: number, max: number, what: string) => {
+  const n = Math.round(Number(v));
+  if (!Number.isFinite(n) || n < min || n > max) throw new HttpError(400, `${what} must be between ${min} and ${max}`);
+  return n;
+};
+const slug = (v: unknown) => String(v ?? "").trim().toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 24);
+
+/** Checks and saves a new version from the Settings screen. City managers only. Returns the saved settings. */
+export async function saveSettings(by: Staff, input: unknown): Promise<Settings> {
+  if (by.role !== "manager") throw new HttpError(403, "Only a city manager changes settings");
+  const b = (input ?? {}) as Partial<Settings>;
+  const cur = await getSettings();
+  const timers = { ...cur.timers };
+  for (const k of Object.keys(TIMERS) as (keyof Timers)[]) if (b.timers && k in b.timers) timers[k] = num(b.timers[k], 1, k.endsWith("Sec") ? 600 : k === "stuckHours" ? 72 : 240, `Timer "${k}"`);
+  if (timers.confirmRed <= timers.confirmAmber || timers.riderRed <= timers.riderAmber || timers.coldLimit <= timers.coldWarn) throw new HttpError(400, "Each red timer must be longer than its amber one");
+  const creditLimit = { ...cur.creditLimit };
+  for (const r of ["agent", "lead", "manager"] as const) if (b.creditLimit && r in b.creditLimit) creditLimit[r] = num(b.creditLimit[r], 0, 5000, `Credit limit (${r})`);
+  if (!(creditLimit.agent <= creditLimit.lead && creditLimit.lead <= creditLimit.manager)) throw new HttpError(400, "Credit limits must rise from agent to lead to manager");
+  const approvals = { refundAbove: num(b.approvals?.refundAbove ?? cur.approvals.refundAbove, 0, 100000, "Refund approval amount"), handDelivered: b.approvals?.handDelivered ?? cur.approvals.handDelivered };
+  const riderCashLimit = num(b.riderCashLimit ?? cur.riderCashLimit, 100, 50000, "Rider cash limit");
+
+  // Cities and zones: unique ids, every pharmacy in at most one zone.
+  const known = new Set(PHARMACIES.map((p) => p.id));
+  const seen = new Set<string>(), placed = new Map<string, string>();
+  const cities: City[] = (Array.isArray(b.cities) ? b.cities : cur.cities).slice(0, 20).map((c) => {
+    const id = slug(c.id) || slug(c.name);
+    if (!id || seen.has(id)) throw new HttpError(400, `City "${c.name}" needs its own short id`);
+    seen.add(id);
+    const zones = (Array.isArray(c.zones) ? c.zones : []).slice(0, 30).map((z) => {
+      const zid = slug(z.id) || `${id}-${slug(z.name)}`;
+      if (!zid || seen.has(zid)) throw new HttpError(400, `Zone "${z.name}" needs its own short id`);
+      seen.add(zid);
+      const phs = (Array.isArray(z.pharmacies) ? z.pharmacies : []).filter((p) => known.has(p));
+      for (const p of phs) { if (placed.has(p)) throw new HttpError(400, `${PHARMACIES.find((x) => x.id === p)?.name} is in two zones (${placed.get(p)} and ${z.name})`); placed.set(p, z.name); }
+      return { id: zid, name: String(z.name ?? "").trim().slice(0, 40) || zid, pharmacies: phs };
+    });
+    return { id, name: String(c.name ?? "").trim().slice(0, 40) || id, zones };
+  });
+  if (!cities.length) throw new HttpError(400, "Keep at least one city");
+
+  const staffIds = new Set(listStaff().map((s) => s.id));
+  const scopes: Record<string, Scope> = {};
+  for (const [id, sc] of Object.entries((b.scopes ?? cur.scopes) as Record<string, Scope>)) {
+    if (!staffIds.has(id)) continue;
+    const city = sc.city && cities.some((c) => c.id === sc.city) ? sc.city : undefined;
+    const zones = city ? (sc.zones ?? []).filter((z) => cities.find((c) => c.id === city)!.zones.some((x) => x.id === z)) : [];
+    scopes[id] = { city, zones: zones.length ? zones : undefined };
+  }
+  const dashboardStores = (Array.isArray(b.dashboardStores) ? b.dashboardStores : cur.dashboardStores).filter((p) => known.has(p));
+  const next: Settings = { timers, creditLimit, approvals, riderCashLimit, cities, scopes, dashboardStores, updatedAt: Date.now(), updatedBy: by.name };
+  await dbSet("tower", "settings", next);
+  return next;
+}
+
+/** Which city and zone a pharmacy belongs to (null if it is in no zone yet). */
+export function placeOf(s: Settings, phId: string): { city: City; zone: Zone } | null {
+  for (const city of s.cities) for (const zone of city.zones) if (zone.pharmacies.includes(phId)) return { city, zone };
+  return null;
+}
+
+/**
+ * The pharmacies a person sees, given the city they picked in the header. Managers and leads see the whole of their
+ * city; agents and support see only their zones. A city with no zones set up shows nothing yet.
+ */
+export function visiblePharmacies(s: Settings, staff: Staff, cityId?: string): { city: City; pharmacies: Set<string>; cities: City[] } {
+  const sc = s.scopes[staff.id] ?? {};
+  const cities = sc.city ? s.cities.filter((c) => c.id === sc.city) : s.cities;
+  const city = cities.find((c) => c.id === cityId) ?? cities[0] ?? s.cities[0];
+  const zoneLimited: Role[] = ["agent", "support"];
+  const zones = city.zones.filter((z) => !(zoneLimited.includes(staff.role) && sc.zones?.length) || sc.zones!.includes(z.id));
+  return { city, pharmacies: new Set(zones.flatMap((z) => z.pharmacies)), cities };
+}
