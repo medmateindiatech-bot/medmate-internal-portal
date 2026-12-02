@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ago, Button, Chip, clock, field, inr } from "./kit";
 import { Box, date, Err, iso, Table, when } from "./ops";
-import { countBy, DataTable, FilterBar, Search, Sel, Toggle, type Col } from "./grid";
+import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, type Col } from "./grid";
 import { peopleAct, usePeople } from "./riderhub";
 
 /**
@@ -149,27 +149,101 @@ function CustomerProfile({ custKey, role }: { custKey: string; role: string }) {
 }
 
 // ------------------------------------------------------------------ support chat
-export function SupportChat({ role, toCustomer }: { role: string; toCustomer: (key: string) => void }) {
-  const [status, setStatus] = useState("");
-  const { d, err } = usePeople(`view=inbox${status ? `&status=${status}` : ""}`, 5000);
+type ChatStatus = "all" | "waiting" | "answered" | "closed";
+const NOCHAT = { late: false, mine: false, nobody: false, hasCase: false, order: false, unseen: false, lastCustomer: false };
+const mins = (m: number) => (m < 1 ? "under 1 min" : `${m} min`);
+const SORTS: [string, string][] = [["urgent", "Waiting longest first"], ["newest", "Newest message first"], ["oldest", "Oldest message first"], ["started", "Started most recently"], ["most", "Most messages"], ["reply", "Slowest first reply"], ["name", "Name A–Z"]];
+export function SupportChat({ role, me, toCustomer }: { role: string; me: string; toCustomer: (key: string) => void }) {
+  const { d, err } = usePeople("view=inbox", 5000);
   const [open, setOpen] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 15000); return () => clearInterval(t); }, []);
+  const [status, setStatus] = useState<ChatStatus>("all");
+  const [q, setQ] = useState("");
+  const [who, setWho] = useState("");
+  const [period, setPeriod] = useState("");
+  const [sort, setSort] = useState("urgent");
+  const [f, setF] = useState(NOCHAT);
+  const items: Any[] = d?.items ?? [];
+  const replyMin: number = d?.replyMin ?? 5;
+  const waitMin = (t: Any) => (t.waitingSince ? Math.round((now - t.waitingSince) / 60000) : null);
+  const test: Record<keyof typeof NOCHAT, (t: Any) => boolean> = {
+    late: (t) => (waitMin(t) ?? -1) >= replyMin, mine: (t) => t.assigned === me || t.staff.includes(me), nobody: (t) => !t.assigned && t.status !== "closed",
+    hasCase: (t) => !!t.caseId, order: (t) => t.orders.length > 0, unseen: (t) => t.unseenReply && t.status !== "closed", lastCustomer: (t) => t.lastFrom === "customer",
+  };
+  const startOfDay = new Date(new Date(now).toDateString()).getTime();
+  const inPeriod = (t: Any) => !period || t.lastAt >= (period === "today" ? startOfDay : now - Number(period) * 864e5);
+  const base = items.filter((t) => inPeriod(t) && (!who || (who === "-" ? !t.assigned : t.assigned === who)) && (Object.keys(f) as (keyof typeof NOCHAT)[]).every((k) => !f[k] || test[k](t)) && textMatch(q, t.name, t.last4, t.text, t.assigned, ...t.orders));
+  const cmp: Record<string, (a: Any, b: Any) => number> = {
+    urgent: (a, b) => (a.status === "waiting" ? 0 : 1) - (b.status === "waiting" ? 0 : 1) || (a.status === "waiting" ? a.waitingSince - b.waitingSince : b.lastAt - a.lastAt),
+    newest: (a, b) => b.lastAt - a.lastAt, oldest: (a, b) => a.lastAt - b.lastAt, started: (a, b) => b.startedAt - a.startedAt, most: (a, b) => b.count - a.count,
+    reply: (a, b) => (b.firstReplyMin ?? -1) - (a.firstReplyMin ?? -1), name: (a, b) => a.name.localeCompare(b.name),
+  };
+  const shown = base.filter((t) => status === "all" || t.status === status).sort(cmp[sort]);
+  const n = (k: keyof typeof NOCHAT) => items.filter(test[k]).length;
+  const active = status !== "all" || !!q || !!who || !!period || Object.values(f).some(Boolean);
+  const waiting = items.filter((t) => t.status === "waiting");
+  const longest = Math.max(0, ...waiting.map((t) => waitMin(t) ?? 0));
+  const today = items.filter((t) => t.lastAt >= startOfDay);
+  const replies = items.filter((t) => t.firstReplyMin !== null && t.startedAt >= now - 7 * 864e5).map((t) => t.firstReplyMin as number);
+  const tiles: [string, string | number, boolean?][] = [
+    ["Waiting for us", waiting.length, waiting.length > 0],
+    [`Waiting ${replyMin}+ min`, n("late"), n("late") > 0],
+    ["Longest wait", waiting.length ? `${longest} min` : "–", longest >= replyMin],
+    ["Nobody has taken", n("nobody"), n("nobody") > 0],
+    ["Active today", today.length],
+    ["Closed today", items.filter((t) => t.closedAt && t.closedAt >= startOfDay).length],
+    ["First reply (7 days, avg)", replies.length ? mins(Math.round(replies.reduce((a, b) => a + b, 0) / replies.length)) : "–"],
+    ["Became a case", n("hasCase")],
+  ];
+  const people = countBy(items, (t) => t.assigned);
+  const download = () => {
+    const cell = (v: unknown) => { const s = v === null || v === undefined ? "" : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const head = ["Customer", "Mobile", "Status", "With", "Started", "Last message", "Waiting (min)", "Messages", "From customer", "From staff", "First reply (min)", "Orders", "Case", "Last said"];
+    const body = shown.map((t) => [t.name, t.phoneMasked, t.status, t.assigned ?? "", when(t.startedAt), when(t.lastAt), waitMin(t) ?? "", t.count, t.fromCustomer, t.fromStaff, t.firstReplyMin ?? "", t.orders.join(" "), t.caseId ? "yes" : "", t.last].map(cell).join(","));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["﻿" + [head.join(","), ...body].join("\n")], { type: "text/csv;charset=utf-8" }));
+    a.download = `support-chats-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
   return (
-    <div className="grid gap-4 lg:grid-cols-[380px_1fr]">
-      <Box title="Conversations" right={<select className={`${field} h-8`} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Show"><option value="">All</option><option value="waiting">Waiting for us</option><option value="answered">Answered</option><option value="closed">Closed</option></select>}
-        note={d ? `Conversations appear here once the customer app's chat is connected; that part is not built yet. Waiting longer than ${d.replyMin} minutes turns red.` : undefined}>
-        <Err e={err} />
-        {d && (d.items.length === 0 ? <p className="t-caption text-muted">No conversations.</p> : <ul className="divide-y divide-line">{d.items.map((t: Any) => {
-          const wait = t.waitingSince ? Math.round((now - t.waitingSince) / 60000) : null;
-          return <li key={t.key}><button type="button" onClick={() => setOpen(t.key)} className={`w-full px-1 py-2 text-left text-sm hover:bg-surface-2 ${open === t.key ? "bg-surface-2" : ""}`}>
-            <span className="flex items-center gap-2"><b className="flex-1 truncate">{t.name}</b>{t.status === "waiting" ? <Chip tone={wait !== null && wait >= d.replyMin ? "red" : "amber"}>Waiting {wait} min</Chip> : <Chip tone={t.status === "closed" ? "plain" : "green"}>{t.status === "closed" ? "Closed" : "Answered"}</Chip>}</span>
-            <span className="t-caption block truncate text-ink-2">{t.last}</span>
-            <span className="t-caption text-muted">{t.phoneMasked} · {clock(t.lastAt)}{t.assigned ? ` · ${t.assigned}` : ""}</span>
-          </button></li>;
-        })}</ul>)}
-      </Box>
-      {open ? <Thread key={open} k={open} role={role} quick={d?.quick ?? []} toCustomer={toCustomer} /> : <Box title="Choose a conversation"><p className="t-caption text-muted">Pick a conversation on the left.</p></Box>}
+    <div className="space-y-4">
+      {d && <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
+        {tiles.map(([k, v, warn]) => <div key={k} className={`rounded-xl px-3 py-2 ${warn ? "bg-gold-100 ring-1 ring-gold" : "bg-surface ring-1 ring-line"}`}><dt className="t-caption text-muted">{k}</dt><dd className="text-lg font-bold">{v}</dd></div>)}
+      </dl>}
+      <div className="grid gap-4 lg:grid-cols-[420px_1fr]">
+        <Box title={`Conversations${d ? ` · ${shown.length} of ${items.length}` : ""}`}
+          note={d ? `Conversations appear here once the customer app's chat is connected; that part is not built yet. Waiting ${replyMin}+ minutes turns red. Search looks in names, the last 4 digits, order numbers and what was written.` : undefined}>
+          <div className="mb-3 space-y-2">
+            <Pills<ChatStatus> label="Status" value={status} set={setStatus} options={[["all", "All", base.length], ["waiting", "Waiting", base.filter((t) => t.status === "waiting").length], ["answered", "Answered", base.filter((t) => t.status === "answered").length], ["closed", "Closed", base.filter((t) => t.status === "closed").length]]} />
+            <FilterBar active={active} clear={() => { setStatus("all"); setQ(""); setWho(""); setPeriod(""); setF(NOCHAT); }}>
+              <Search value={q} set={setQ} placeholder="Name, last 4 digits, order, words" width="w-full" />
+              <Sel label="With" all="Anyone" value={who} set={setWho} options={[["-", "Nobody yet", items.filter((t) => !t.assigned).length], ...people]} />
+              <Sel label="Last message" all="Any time" value={period} set={setPeriod} options={[["today", "Today"], ["7", "Last 7 days"], ["30", "Last 30 days"]]} />
+              <select className={`${field} h-8`} value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort">{SORTS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
+            </FilterBar>
+            <div className="flex flex-wrap gap-1.5">
+              {([["late", `Waiting ${replyMin}+ min`], ["mine", "Mine"], ["nobody", "Nobody has taken"], ["lastCustomer", "Customer wrote last"], ["unseen", "Reply not seen yet"], ["order", "About an order"], ["hasCase", "Became a case"]] as [keyof typeof NOCHAT, string][]).map(([k, t]) => <Toggle key={k} on={f[k]} set={(v) => setF({ ...f, [k]: v })}>{t} ({n(k)})</Toggle>)}
+            </div>
+            {shown.length > 0 && <button type="button" className="t-caption font-semibold text-green-700 underline" onClick={download}>Download CSV of these {shown.length}</button>}
+          </div>
+          <Err e={err} />
+          {d && (shown.length === 0 ? <p className="t-caption text-muted">{items.length ? "No conversation matches these filters." : "No conversations."}</p> : <ul className="max-h-[70vh] divide-y divide-line overflow-y-auto">{shown.map((t: Any) => {
+            const wait = waitMin(t);
+            return <li key={t.key}><button type="button" onClick={() => setOpen(t.key)} className={`w-full px-1 py-2 text-left text-sm hover:bg-surface-2 ${open === t.key ? "bg-surface-2" : ""}`}>
+              <span className="flex items-center gap-2"><b className="flex-1 truncate">{t.name}</b>{t.status === "waiting" ? <Chip tone={wait !== null && wait >= replyMin ? "red" : "amber"}>Waiting {wait} min</Chip> : <Chip tone={t.status === "closed" ? "plain" : "green"}>{t.status === "closed" ? "Closed" : "Answered"}</Chip>}</span>
+              <span className="t-caption block truncate text-ink-2">{t.lastFrom === "staff" ? "MedMate: " : t.lastFrom === "auto" ? "Automatic: " : ""}{t.last}</span>
+              <span className="t-caption flex flex-wrap gap-x-2 text-muted">
+                <span>{t.phoneMasked}</span><span>{when(t.lastAt)}</span><span>{t.assigned ? `with ${t.assigned}` : "nobody yet"}</span><span>{t.count} messages</span>
+                {t.firstReplyMin !== null && <span>first reply {mins(t.firstReplyMin)}</span>}
+                {t.orders.length > 0 && <span>#{t.orders.join(", #")}</span>}
+                {t.caseId && <span className="font-semibold text-gold-ink">case opened</span>}
+                {t.unseenReply && t.status !== "closed" && <span>reply not seen</span>}
+              </span>
+            </button></li>;
+          })}</ul>)}
+        </Box>
+        {open ? <Thread key={open} k={open} role={role} quick={d?.quick ?? []} toCustomer={toCustomer} /> : <Box title="Choose a conversation"><p className="t-caption text-muted">Pick a conversation on the left.</p></Box>}
+      </div>
     </div>
   );
 }

@@ -27,10 +27,28 @@ export const QUICK_REPLIES = [
 
 // ------------------------------------------------------------------ tower
 const mask = (p: string) => "••••••" + p.slice(-4);
+/** Every conversation with what the inbox sorts and filters by (status filtering and sorting happen in the tower). */
 export async function inbox(status?: string) {
   const all = (await dbGetMany<Thread>("chats", await dbList("chats", "t:"))).map((x) => x.value);
-  return all.filter((t) => !status || t.status === status).sort((a, b) => (a.status === "waiting" ? 0 : 1) - (b.status === "waiting" ? 0 : 1) || (a.status === "waiting" ? (a.waitingSince ?? a.lastAt) - (b.waitingSince ?? b.lastAt) : b.lastAt - a.lastAt))
-    .slice(0, 200).map((t) => ({ key: keyOf(t.phone).slice(0, 12), name: t.name, phoneMasked: mask(t.phone), status: t.status, assigned: t.assigned, lastAt: t.lastAt, waitingSince: t.status === "waiting" ? t.waitingSince ?? t.lastAt : null, last: t.msgs[t.msgs.length - 1]?.text.slice(0, 120) ?? "", count: t.msgs.length }));
+  return all.filter((t) => !status || t.status === status).sort((a, b) => b.lastAt - a.lastAt).slice(0, 1000).map((t) => {
+    const firstIn = t.msgs.find((m) => m.from === "customer");
+    const firstReply = firstIn ? t.msgs.find((m) => m.from === "staff" && m.at >= firstIn.at) : undefined;
+    const lastStaff = [...t.msgs].reverse().find((m) => m.from === "staff");
+    const last = t.msgs[t.msgs.length - 1];
+    const closed = t.status === "closed" ? [...t.msgs].reverse().find((m) => m.from === "auto")?.at ?? t.lastAt : null;
+    return {
+      key: keyOf(t.phone).slice(0, 12), name: t.name, phoneMasked: mask(t.phone), last4: t.phone.slice(-4), status: t.status, assigned: t.assigned ?? null,
+      startedAt: t.startedAt, lastAt: t.lastAt, closedAt: closed, waitingSince: t.status === "waiting" ? t.waitingSince ?? t.lastAt : null,
+      last: last?.text.slice(0, 120) ?? "", lastFrom: last?.from ?? null, count: t.msgs.length,
+      fromCustomer: t.msgs.filter((m) => m.from === "customer").length, fromStaff: t.msgs.filter((m) => m.from === "staff").length,
+      firstReplyMin: firstIn && firstReply ? Math.round((firstReply.at - firstIn.at) / 60000) : null,
+      staff: [...new Set(t.msgs.filter((m) => m.from === "staff" && m.by).map((m) => m.by!))],
+      orders: [...new Set(t.msgs.map((m) => m.orderId).filter((x): x is string => !!x))],
+      caseId: t.caseId ?? null, unseenReply: !!lastStaff && (!t.seenByCustomer || t.seenByCustomer < lastStaff.at),
+      // For search: the words of the last 40 messages.
+      text: t.msgs.slice(-40).map((m) => m.text).join(" ").slice(0, 4000),
+    };
+  });
 }
 async function byKey(key: string) {
   const all = (await dbGetMany<Thread>("chats", await dbList("chats", "t:"))).map((x) => x.value);

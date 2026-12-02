@@ -199,7 +199,7 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
             {tab === "ops" && <Operations role={me.role} />}
             {tab === "business" && <Business role={me.role} />}
             {tab === "customers" && <Customers role={me.role} openKey={custKey} />}
-            {tab === "chat" && <SupportChat role={me.role} toCustomer={(k) => { setCustKey(k); setTab("customers"); }} />}
+            {tab === "chat" && <SupportChat role={me.role} me={me.name} toCustomer={(k) => { setCustKey(k); setTab("customers"); }} />}
           </>
         )}
       </main>
