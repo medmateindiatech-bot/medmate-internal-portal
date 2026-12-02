@@ -9,6 +9,7 @@ import { earnings, markPayout, partner, partnerAlerts, pharmacyActivity, riderRe
 import { businessCards, promotedNow, subOf, syncStores } from "@/server/business";
 import { importStock, setOut, stockOf } from "@/server/stock";
 import { logAction } from "@/server/tower/service";
+import { orderRows } from "@/server/user";
 import { getSettings, setRain } from "@/server/tower/settings";
 import { requireStaff, type Staff } from "@/server/tower/staff";
 
@@ -51,8 +52,25 @@ export const GET = handle(async (req) => {
     });
   }
   if (view === "cases") {
-    const items = await listCases({ status: q.get("status") ?? undefined, since: Date.now() - 60 * 864e5 });
-    return json({ items: items.map(caseView), kinds: CASE_KINDS, sources: CASE_SOURCES, caseHours: s.ops.caseHours, autoRefundUpTo: s.ops.autoRefundUpTo });
+    // Every case opened in the period plus every case still open, with the order's pharmacy, rider and customer and the refund's payment state.
+    const since = q.get("from") ? from : Date.now() - 60 * 864e5;
+    const items = (await listCases({ status: q.get("status") ?? undefined })).filter((c) => c.status === "open" || (c.at >= since && c.at < to));
+    const ids = new Set(items.map((c) => c.orderId).filter(Boolean));
+    const oldest = Math.min(Date.now(), ...items.map((c) => c.at)) - 30 * 864e5;
+    const orders = new Map((await orderRows({ placedSince: oldest })).filter((r) => ids.has(r.id)).map((r) => [r.id, r]));
+    const refunds = new Map((await listRefunds({})).map((r) => [r.id, r]));
+    return json({
+      items: items.map((c) => {
+        const o = c.orderId ? orders.get(c.orderId) : undefined, od = (o?.data ?? {}) as { total?: number; rider?: { name?: string }; pay?: string };
+        const rf = c.resolution?.refundId ? refunds.get(c.resolution.refundId) : undefined;
+        return {
+          ...caseView(c), last4: c.phone.slice(-4), customer: o?.cust_name ?? null, pharmacy: o?.ph_id ? pharmacy(o.ph_id).name : null, rider: od.rider?.name ?? null,
+          orderTotal: typeof od.total === "number" ? od.total : null, orderPay: od.pay ?? null, refundStatus: rf?.status ?? null, refundUtr: rf?.utr ? "yes" : null,
+          lastNoteAt: c.notes.length ? c.notes[c.notes.length - 1].at : null,
+        };
+      }),
+      kinds: CASE_KINDS, sources: CASE_SOURCES, caseHours: s.ops.caseHours, autoRefundUpTo: s.ops.autoRefundUpTo,
+    });
   }
   if (view === "case_rule") {
     const c = (await listCases({})).find((x) => x.id === q.get("id"));

@@ -195,7 +195,7 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
             {tab === "returns" && <Returns snap={snap} onDone={done} open={setOpenId} />}
             {tab === "reports" && <Reports city={snap.city.id} />}
             {tab === "compliance" && <Compliance role={me.role} />}
-            {tab === "cases" && <Cases role={me.role} />}
+            {tab === "cases" && <Cases role={me.role} me={me.name} />}
             {tab === "ops" && <Operations role={me.role} />}
             {tab === "business" && <Business role={me.role} />}
             {tab === "customers" && <Customers role={me.role} openKey={custKey} />}

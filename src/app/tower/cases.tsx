@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { Button, Chip, clock, field, inr } from "./kit";
-import { Box, Err, opsAct, useOps } from "./ops";
+import { Box, Err, iso, opsAct, useOps } from "./ops";
+import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, type Col } from "./grid";
 
 /**
  * Customer support cases (Tier 2): complaints from calls, WhatsApp, email and low ratings, each with a deadline,
@@ -17,39 +18,106 @@ const left = (due: number, now: number) => {
   return m >= 0 ? { text: `${t} left`, tone: m < 120 ? "amber" as const : "plain" as const } : { text: `${t} overdue`, tone: "red" as const };
 };
 
-export function Cases({ role }: { role: string }) {
-  const [status, setStatus] = useState("open");
-  const { d, err, reload } = useOps(`view=cases${status ? `&status=${status}` : ""}`);
+type CaseStatus = "open" | "overdue" | "soon" | "resolved" | "all";
+const NOCASE = { mine: false, nobody: false, order: false, toPay: false, rule: false, late: false, noNotes: false, money: false };
+const RES: Record<string, string> = { refund: "Refund", credit: "MedMate Money", replace: "Replacement", none: "No action" };
+const dur = (m: number) => (m < 1 ? "under 1 min" : m < 60 ? `${m} min` : m < 48 * 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.round(m / 1440)} days`);
+
+export function Cases({ role, me }: { role: string; me: string }) {
+  const [period, setPeriod] = useState("30");
   const [now, setNow] = useState(() => Date.now());
+  const { d, err, reload } = useOps(`view=cases&from=${iso(now - Number(period) * 864e5)}&to=${iso(now)}`);
   const [openId, setOpenId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [status, setStatus] = useState<CaseStatus>("open");
+  const [q, setQ] = useState("");
+  const [sel, setSel] = useState({ kind: "", source: "", owner: "", pharmacy: "", rider: "", res: "" });
+  const [f, setF] = useState(NOCASE);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
+  useEffect(() => { const t = setInterval(reload, 30000); return () => clearInterval(t); }, [reload]);
   const can = role !== "support";
-  const c = d?.items.find((x: Any) => x.id === openId);
+  const items: Any[] = d?.items ?? [];
+  const c = items.find((x) => x.id === openId);
+  const isOver = (x: Any) => x.status === "open" && x.dueAt < now;
+  const test: Record<keyof typeof NOCASE, (x: Any) => boolean> = {
+    mine: (x) => x.owner === me, nobody: (x) => !x.owner, order: (x) => !!x.orderId, toPay: (x) => x.refundStatus === "to_pay", rule: (x) => !!x.resolution?.rule,
+    late: (x) => !!x.resolution && x.resolution.at > x.dueAt, noNotes: (x) => x.notes.length === 0, money: (x) => !!x.resolution?.amount,
+  };
+  const inStatus = (x: Any, st: CaseStatus) => st === "all" || (st === "open" ? x.status === "open" : st === "overdue" ? isOver(x) : st === "soon" ? x.status === "open" && x.dueAt >= now && x.dueAt - now < 2 * 3600e3 : x.status === "resolved");
+  const base = items.filter((x) => (!sel.kind || x.kind === sel.kind) && (!sel.source || x.source === sel.source) && (!sel.owner || (sel.owner === "-" ? !x.owner : x.owner === sel.owner))
+    && (!sel.pharmacy || x.pharmacy === sel.pharmacy) && (!sel.rider || x.rider === sel.rider) && (!sel.res || (sel.res === "-" ? !x.resolution : x.resolution?.kind === sel.res))
+    && (Object.keys(f) as (keyof typeof NOCASE)[]).every((k) => !f[k] || test[k](x))
+    && textMatch(q, x.text, x.orderId, x.last4, x.customer, x.id.slice(-6), x.kindName, x.pharmacy, x.rider, x.owner, ...x.notes.map((n: Any) => n.text), x.resolution?.note));
+  const shown = base.filter((x) => inStatus(x, status));
+  const n = (k: keyof typeof NOCASE) => items.filter(test[k]).length;
+  const active = status !== "open" || !!q || Object.values(sel).some(Boolean) || Object.values(f).some(Boolean);
+  const inPeriod = items.filter((x) => x.at >= now - Number(period) * 864e5);
+  const resolved = inPeriod.filter((x) => x.resolution);
+  const onTime = resolved.filter((x) => x.resolution.at <= x.dueAt).length;
+  const avgMin = resolved.length ? Math.round(resolved.reduce((t, x) => t + (x.resolution.at - x.at), 0) / resolved.length / 60000) : null;
+  const sumOf = (k: string) => resolved.filter((x) => x.resolution.kind === k).reduce((t, x) => t + (x.resolution.amount ?? 0), 0);
+  const label = `${period} days`;
+  const tiles: [string, string | number, boolean?][] = [
+    ["Open now", items.filter((x) => x.status === "open").length],
+    ["Overdue", items.filter(isOver).length, items.some(isOver)],
+    ["Due in 2 hours", items.filter((x) => inStatus(x, "soon")).length, items.some((x) => inStatus(x, "soon"))],
+    [`Opened (${label})`, inPeriod.length],
+    [`Resolved (${label})`, resolved.length],
+    ["Resolved in time", resolved.length ? `${Math.round((onTime / resolved.length) * 100)}%` : "–", resolved.length > 0 && onTime / resolved.length < 0.9],
+    ["Average time to resolve", avgMin === null ? "–" : dur(avgMin)],
+    [`Refunded (${label})`, inr(sumOf("refund"))],
+    [`MedMate Money given (${label})`, inr(sumOf("credit"))],
+    ["Refunds still to pay", n("toPay"), n("toPay") > 0],
+    [`From low ratings (${label})`, inPeriod.filter((x) => x.source === "rating").length],
+  ];
+  const cols: Col<Any>[] = [
+    { key: "due", label: "Due", sort: (x) => (x.status === "open" ? x.dueAt : null), csv: (x) => (x.status === "open" ? left(x.dueAt, now).text : "Resolved"), render: (x) => { const l = left(x.dueAt, now); return <Chip tone={x.status === "resolved" ? "green" : l.tone}>{x.status === "resolved" ? "Resolved" : l.text}</Chip>; } },
+    { key: "at", label: "Opened", sort: (x) => x.at, csv: (x) => when(x.at), render: (x) => <span className="whitespace-nowrap">{when(x.at)}</span> },
+    { key: "kind", label: "About", sort: (x) => x.kindName, render: (x) => <b>{x.kindName}</b> },
+    { key: "source", label: "Came by", sort: (x) => x.sourceName, render: (x) => x.sourceName },
+    { key: "order", label: "Order", sort: (x) => x.orderId ?? null, csv: (x) => x.orderId ?? "", render: (x) => x.orderId ? <span className="whitespace-nowrap">#{x.orderId}{x.orderTotal !== null && <span className="t-micro block text-muted">{inr(x.orderTotal)}{x.orderPay === "cod" ? " · cash" : x.orderPay ? ` · ${String(x.orderPay).toUpperCase()}` : ""}</span>}</span> : "–" },
+    { key: "customer", label: "Customer", sort: (x) => x.customer ?? x.last4, csv: (x) => `${x.customer ?? ""} ${x.phone}`, render: (x) => <span className="whitespace-nowrap">{x.customer ?? ""}<span className="t-micro block text-muted">{x.phone}</span></span> },
+    { key: "pharmacy", label: "Pharmacy", sort: (x) => x.pharmacy ?? null, csv: (x) => x.pharmacy ?? "", render: (x) => x.pharmacy ?? "–" },
+    { key: "rider", label: "Rider", sort: (x) => x.rider ?? null, csv: (x) => x.rider ?? "", render: (x) => x.rider ?? "–" },
+    { key: "text", label: "What they said", csv: (x) => x.text, render: (x) => <span className="line-clamp-2 block max-w-[22rem] text-ink-2" title={x.text}>{x.text}</span> },
+    { key: "owner", label: "With", sort: (x) => x.owner ?? null, csv: (x) => x.owner ?? "", render: (x) => x.owner ?? <span className="text-muted">Nobody</span> },
+    { key: "notes", label: "Notes", sort: (x) => x.notes.length, csv: (x) => x.notes.length, render: (x) => x.notes.length ? <span>{x.notes.length}<span className="t-micro block text-muted">last {when(x.lastNoteAt)}</span></span> : <span className="text-muted">0</span> },
+    { key: "res", label: "Resolved with", sort: (x) => (x.resolution ? RES[x.resolution.kind] : null), csv: (x) => (x.resolution ? `${RES[x.resolution.kind]}${x.resolution.rule ? " (by rule)" : ""}` : ""), render: (x) => x.resolution ? <span>{RES[x.resolution.kind]}{x.resolution.amount ? ` ${inr(x.resolution.amount)}` : ""}{x.resolution.method && x.resolution.kind === "refund" ? <span className="t-micro block text-muted">to {x.resolution.method === "wallet" ? "MedMate Money" : x.resolution.method.toUpperCase()}{x.resolution.rule ? " · by rule" : ""}</span> : x.resolution.rule ? <span className="t-micro block text-muted">by rule</span> : null}</span> : "–" },
+    { key: "amount", label: "Amount", sort: (x) => x.resolution?.amount ?? null, csv: (x) => x.resolution?.amount ?? "", render: (x) => (x.resolution?.amount ? inr(x.resolution.amount) : "–") },
+    { key: "refund", label: "Refund paid", sort: (x) => x.refundStatus, csv: (x) => x.refundStatus ?? "", render: (x) => x.refundStatus === "to_pay" ? <Chip tone="amber">To pay</Chip> : x.refundStatus === "paid" ? <Chip tone="green">Paid</Chip> : x.refundStatus === "failed" ? <Chip tone="red">Failed</Chip> : "–" },
+    { key: "took", label: "Took", sort: (x) => (x.resolution ? x.resolution.at - x.at : null), csv: (x) => (x.resolution ? Math.round((x.resolution.at - x.at) / 60000) : ""), render: (x) => x.resolution ? <span className={x.resolution.at > x.dueAt ? "font-semibold text-red" : ""}>{dur(Math.round((x.resolution.at - x.at) / 60000))}{x.resolution.at > x.dueAt ? " · late" : ""}<span className="t-micro block font-normal text-muted">by {x.resolution.by}</span></span> : "–" },
+    { key: "ref", label: "Ref", sort: (x) => x.id.slice(-6).toUpperCase(), render: (x) => <span className="font-mono text-xs">{x.id.slice(-6).toUpperCase()}</span> },
+    { key: "open", label: "", render: (x) => <Button small tone="ghost" onClick={() => setOpenId(openId === x.id ? null : x.id)}>{openId === x.id ? "Close" : "Open"}</Button> },
+  ];
+  const S = (k: keyof typeof sel) => (v: string) => setSel({ ...sel, [k]: v });
   return (
     <div className="space-y-4">
-      <Box title="Customer cases" right={<>
-        <select className={`${field} h-8`} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Show"><option value="open">Open</option><option value="resolved">Resolved</option><option value="">All</option></select>
+      {d && <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+        {tiles.map(([k, v, warn]) => <div key={k} className={`rounded-xl px-3 py-2 ${warn ? "bg-gold-100 ring-1 ring-gold" : "bg-surface ring-1 ring-line"}`}><dt className="t-caption text-muted">{k}</dt><dd className="text-lg font-bold">{v}</dd></div>)}
+      </dl>}
+      <Box title={`Customer cases${d ? ` · ${shown.length} shown` : ""}`} right={<>
+        <Pills label="Opened in" value={period} set={setPeriod} options={[["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["365", "1 year"]]} />
         {can && <Button small onClick={() => setAdding(!adding)}>{adding ? "Close" : "New case"}</Button>}
-      </>} note={d ? `Every complaint gets a case, answered within ${d.caseHours} hours (Settings). A 1 or 2 star rating opens one by itself. Refunds up to ${inr(d.autoRefundUpTo)} for a wrong, missing, damaged, overcharged or very late order are approved by rule if it's the customer's first refund in 30 days; anything else needs a shift lead or city manager.` : undefined}>
+      </>} note={d ? `Every complaint gets a case, answered within ${d.caseHours} hours (Settings). A 1 or 2 star rating opens one by itself. Refunds up to ${inr(d.autoRefundUpTo)} for a wrong, missing, damaged, overcharged or very late order are approved by rule if it's the customer's first refund in 30 days; anything else needs a shift lead or city manager. Open cases are always shown, whenever they were opened. Payments to customers are in Operations → Refunds and cash.` : undefined}>
         <Err e={err} />
         {adding && d && <NewCase kinds={d.kinds} sources={d.sources} done={(id) => { setAdding(false); setStatus("open"); setOpenId(id); reload(); }} />}
-        {d && (d.items.length === 0 ? <p className="t-caption text-muted">No cases.</p> : (
-          <ul className="divide-y divide-line">{d.items.map((x: Any) => {
-            const l = left(x.dueAt, now);
-            return (
-              <li key={x.id}>
-                <button type="button" onClick={() => setOpenId(openId === x.id ? null : x.id)} className={`flex w-full flex-wrap items-center gap-2 px-1 py-2.5 text-left text-sm hover:bg-surface-2 ${openId === x.id ? "bg-surface-2" : ""}`}>
-                  <Chip tone={x.status === "resolved" ? "green" : l.tone}>{x.status === "resolved" ? "Resolved" : l.text}</Chip>
-                  <b>{x.kindName}</b>
-                  <span className="text-ink-2">{x.orderId ? `#${x.orderId}` : x.phone}</span>
-                  <span className="t-caption text-muted">{x.sourceName} · {when(x.at)}{x.owner ? ` · ${x.owner}` : ""}</span>
-                  <span className="min-w-0 flex-1 truncate text-ink-2">{x.text}</span>
-                </button>
-              </li>
-            );
-          })}</ul>
-        ))}
+        {d && <div className="mb-3 space-y-2">
+          <Pills<CaseStatus> label="Status" value={status} set={setStatus} options={[["open", "Open", base.filter((x) => inStatus(x, "open")).length], ["overdue", "Overdue", base.filter(isOver).length], ["soon", "Due in 2 hours", base.filter((x) => inStatus(x, "soon")).length], ["resolved", "Resolved", base.filter((x) => x.status === "resolved").length], ["all", "All", base.length]]} />
+          <FilterBar active={active} clear={() => { setStatus("open"); setQ(""); setSel({ kind: "", source: "", owner: "", pharmacy: "", rider: "", res: "" }); setF(NOCASE); }}>
+            <Search value={q} set={setQ} placeholder="Words, order, last 4 digits, ref, notes" width="w-64" />
+            <Sel label="About" all="Any complaint" value={sel.kind} set={S("kind")} options={countBy(items, (x) => x.kind, (k) => d.kinds[k])} />
+            <Sel label="Came by" all="Any way in" value={sel.source} set={S("source")} options={countBy(items, (x) => x.source, (k) => d.sources[k])} />
+            <Sel label="With" all="Anyone" value={sel.owner} set={S("owner")} options={[["-", "Nobody", items.filter((x) => !x.owner).length], ...countBy(items, (x) => x.owner)]} />
+            <Sel label="Pharmacy" all="Any pharmacy" value={sel.pharmacy} set={S("pharmacy")} options={countBy(items, (x) => x.pharmacy)} />
+            <Sel label="Rider" all="Any rider" value={sel.rider} set={S("rider")} options={countBy(items, (x) => x.rider)} />
+            <Sel label="Resolved with" all="Any outcome" value={sel.res} set={S("res")} options={[["-", "Not resolved yet", items.filter((x) => !x.resolution).length], ...countBy(items, (x) => x.resolution?.kind, (k) => RES[k])]} />
+          </FilterBar>
+          <div className="flex flex-wrap gap-1.5">
+            {([["mine", "Mine"], ["nobody", "Nobody has it"], ["order", "About an order"], ["noNotes", "No notes yet"], ["money", "Money given"], ["toPay", "Refund still to pay"], ["rule", "Approved by rule"], ["late", "Resolved late"]] as [keyof typeof NOCASE, string][]).map(([k, t]) => <Toggle key={k} on={f[k]} set={(v) => setF({ ...f, [k]: v })}>{t} ({n(k)})</Toggle>)}
+          </div>
+        </div>}
+        {d && <DataTable rows={shown} cols={cols} rowKey={(x) => x.id} initialSort={["due", "asc"]} csvName="complaints" empty={items.length ? "No case matches these filters." : "No cases."}
+          rowClass={(x) => (openId === x.id ? "bg-surface-2" : isOver(x) ? "bg-red/5" : "")} />}
       </Box>
       {c && <CaseView key={c.id} c={c} role={role} done={reload} />}
     </div>
