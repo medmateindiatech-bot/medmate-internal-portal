@@ -136,75 +136,156 @@ const COLS: { key: string; title: string; test: (o: TowerOrder) => boolean }[] =
   { key: "out", title: "Out for delivery", test: (o) => o.stage === 2 },
   { key: "done", title: "Delivered today", test: (o) => o.stage === 3 },
 ];
-type BSort = "stage" | "promise" | "newest" | "pharmacy";
+type BSort = "stage" | "promise" | "newest" | "pharmacy" | "value";
+const COL_NAME = Object.fromEntries(COLS.map((c) => [c.key, c.title])) as Record<string, string>;
+const colOf = (o: TowerOrder) => COLS.find((c) => c.test(o))?.key ?? "";
 export function Board({ snap, open }: { snap: Snap; open: Open }) {
+  const [view, setView] = useState("board");
   const [q, setQ] = useState("");
   const [ph, setPh] = useState("");
+  const [zone, setZone] = useState("");
   const [rider, setRider] = useState("");
   const [speed, setSpeed] = useState("");
+  const [rule, setRule] = useState("");
+  const [level, setLevel] = useState("");
   const [cash, setCash] = useState(false);
   const [rx, setRx] = useState(false);
+  const [cold, setCold] = useState(false);
+  const [split, setSplit] = useState(false);
   const [risk, setRisk] = useState(false);
   const [prob, setProb] = useState(false);
+  const [unclaimed, setUnclaimed] = useState(false);
   const [hideDone, setHideDone] = useState(false);
   const [sort, setSort] = useState<BSort>("stage");
-  const live = snap.orders.filter((o) => o.status !== "cancelled");
-  const worst = (id: string) => snap.problems.find((p) => p.orderId === id && p.level !== "grey")?.level;
+  const all = snap.orders;
+  const live = all.filter((o) => o.status !== "cancelled");
+  const cancelled = all.filter((o) => o.status === "cancelled");
+  const probsOf = (id: string) => snap.problems.filter((p) => p.orderId === id && p.level !== "grey");
+  const worstP = (id: string) => probsOf(id)[0];
+  const worst = (id: string) => worstP(id)?.level;
   const riderOf = (o: TowerOrder) => o.rider?.name ?? o.parcels.find((g) => g.rider)?.rider?.name ?? "";
-  const shown = live.filter((o) => {
+  const zoneOf = (o: TowerOrder) => snap.zones.find((z) => z.pharmacies.includes(o.phId))?.name ?? "No zone";
+  const claimedBy = (id: string) => probsOf(id).map((p) => snap.claims[p.id]?.name).find(Boolean) ?? "";
+  const since = (o: TowerOrder) => o.stageAt[o.stage] ?? o.at;
+  const filt = (o: TowerOrder) => {
     if (ph && o.phName !== ph) return false;
+    if (zone && zoneOf(o) !== zone) return false;
     if (rider && (rider === "-" ? !!riderOf(o) : riderOf(o) !== rider)) return false;
     if (speed && o.speed !== speed) return false;
+    if (rule && !probsOf(o.id).some((p) => p.rule === rule)) return false;
+    if (level && worst(o.id) !== level) return false;
     if (cash && o.pay !== "cod") return false;
     if (rx && !o.lines.some((l) => l.rx)) return false;
+    if (cold && !o.coldChain) return false;
+    if (split && o.parcels.filter((x) => !x.cancelled).length < 2) return false;
     if (risk && !(o.stage < 3 && o.deadline && promise(o, snap.now).pct > 80)) return false;
     if (prob && !worst(o.id)) return false;
-    return textMatch(q, o.id, o.phName, o.address?.label, riderOf(o));
-  });
-  const since = (o: TowerOrder) => o.stageAt[o.stage] ?? o.at;
+    if (unclaimed && !(worst(o.id) && !claimedBy(o.id))) return false;
+    return textMatch(q, o.id, o.name, o.phName, o.address?.label, o.address?.line, o.address?.pin, riderOf(o), ...o.lines.map((l) => l.name));
+  };
+  const shown = live.filter(filt);
   const order: Record<BSort, (a: TowerOrder, b: TowerOrder) => number> = {
     stage: (a, b) => since(a) - since(b),
     promise: (a, b) => (a.deadline ?? 9e15) - (b.deadline ?? 9e15),
     newest: (a, b) => b.at - a.at,
     pharmacy: (a, b) => a.phName.localeCompare(b.phName) || since(a) - since(b),
+    value: (a, b) => (b.total ?? 0) - (a.total ?? 0),
   };
-  const active = !!(q || ph || rider || speed || cash || rx || risk || prob);
-  const clear = () => { setQ(""); setPh(""); setRider(""); setSpeed(""); setCash(false); setRx(false); setRisk(false); setProb(false); };
+  const active = !!(q || ph || zone || rider || speed || rule || level || cash || rx || cold || split || risk || prob || unclaimed);
+  const clear = () => { setQ(""); setPh(""); setZone(""); setRider(""); setSpeed(""); setRule(""); setLevel(""); setCash(false); setRx(false); setCold(false); setSplit(false); setRisk(false); setProb(false); setUnclaimed(false); };
+  // Numbers for the tiles (always the whole board, not the filters).
+  const open_ = live.filter((o) => o.stage < 3);
+  const done = live.filter((o) => o.stage === 3);
+  const onTime = done.filter((o) => o.deadline === null || (o.stageAt[3] ?? 0) <= o.deadline).length;
+  const mins = done.map((o) => ((o.stageAt[3] ?? o.at) - o.at) / 60000).sort((a, b) => a - b);
+  const median = mins.length ? Math.round(mins[Math.floor(mins.length / 2)]) : null;
+  const lateNow = open_.filter((o) => promise(o, snap.now).late).length;
+  const atRisk = open_.filter((o) => o.deadline && !promise(o, snap.now).late && promise(o, snap.now).pct > 80).length;
+  const codLive = open_.filter((o) => o.pay === "cod").reduce((t, o) => t + (o.total ?? 0), 0);
+  const dur = (m: number) => (m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h ${Math.round(m % 60)} min`);
+  const ruleOpts = countBy(live.flatMap((o) => probsOf(o.id).map((p) => p.rule)), (r) => r, (r) => RULE_NAME[r] ?? r);
+  const listCols: Col<TowerOrder>[] = [
+    { key: "id", label: "Order", sort: (o) => o.id, render: (o) => <button type="button" className="font-semibold text-green-700 underline" onClick={() => open(o.id)}>#{o.id}</button> },
+    { key: "col", label: "Where it is", sort: (o) => COLS.findIndex((c) => c.key === colOf(o)), csv: (o) => COL_NAME[colOf(o)], render: (o) => <span className="t-caption font-semibold">{COL_NAME[colOf(o)]}</span> },
+    { key: "inStage", label: "In this stage", sort: (o) => (o.stage < 3 ? snap.now - since(o) : null), csv: (o) => (o.stage < 3 ? Math.round((snap.now - since(o)) / 60000) : ""), render: (o) => (o.stage < 3 ? <span className="t-caption">{ago(snap.now - since(o))}</span> : <span className="t-caption text-muted">Delivered {clock(o.stageAt[3] ?? o.at)}</span>) },
+    { key: "promise", label: "Promise", sort: (o) => (o.stage < 3 ? o.deadline : null), csv: (o) => (o.stage < 3 ? promise(o, snap.now).label : ""), render: (o) => { if (o.stage === 3) return o.deadline && (o.stageAt[3] ?? 0) > o.deadline ? <span className="t-caption text-red">Delivered late</span> : <span className="t-caption text-green-700">On time</span>; const p = promise(o, snap.now); return <span className={`t-caption ${p.late ? "font-bold text-red" : p.pct > 80 ? "font-semibold text-gold-ink" : ""}`}>{p.label}</span>; } },
+    { key: "problem", label: "Problem", sort: (o) => (worstP(o.id) ? `${worst(o.id) === "red" ? 0 : 1}${worstP(o.id)!.title}` : null), csv: (o) => worstP(o.id)?.title, render: (o) => { const p = worstP(o.id); return p ? <span className={`t-caption font-semibold ${p.level === "red" ? "text-red" : "text-gold-ink"}`}>{p.title}{probsOf(o.id).length > 1 ? ` (+${probsOf(o.id).length - 1})` : ""}{claimedBy(o.id) ? <span className="block font-normal text-muted">with {claimedBy(o.id)}</span> : null}</span> : ""; } },
+    { key: "placed", label: "Placed", sort: (o) => o.at, csv: (o) => new Date(o.at).toISOString(), render: (o) => <span className="t-caption">{clock(o.at)}</span> },
+    { key: "speed", label: "Speed", sort: (o) => SPEED[o.speed] ?? o.speed, render: (o) => SPEED[o.speed] ?? o.speed },
+    { key: "ph", label: "Pharmacy", sort: (o) => o.phName, render: (o) => <><p>{o.phName}</p><p className="t-micro text-muted">{zoneOf(o)}{o.parcels.length > 1 ? ` · ${o.parcels.filter((x) => !x.cancelled).length} parcels` : ""}</p></> },
+    { key: "drop", label: "Drop", sort: (o) => o.address?.pin ?? "", csv: (o) => [o.address?.label, o.address?.pin].filter(Boolean).join(" "), render: (o) => <span className="t-caption">{o.address?.label ?? "–"}{o.address?.pin ? ` · ${o.address.pin}` : ""}</span> },
+    { key: "rider", label: "Rider", sort: (o) => riderOf(o), render: (o) => riderOf(o) || (o.stage === 1 ? <span className="t-caption font-semibold text-gold-ink">No rider yet</span> : "–") },
+    { key: "items", label: "Items", sort: (o) => o.lines.reduce((n, l) => n + l.qty, 0), render: (o) => <span className="t-caption">{o.lines.reduce((n, l) => n + l.qty, 0)}{o.lines.some((l) => l.rx) ? " · Rx" : ""}{o.coldChain ? " · Cold" : ""}</span> },
+    { key: "total", label: "Value", sort: (o) => o.total ?? 0, render: (o) => <span className="t-caption">{inr(o.total ?? 0)}{o.pay === "cod" ? " cash" : ""}</span> },
+  ];
+  const cxCols: Col<TowerOrder>[] = [
+    { key: "id", label: "Order", sort: (o) => o.id, render: (o) => <button type="button" className="font-semibold text-green-700 underline" onClick={() => open(o.id)}>#{o.id}</button> },
+    { key: "at", label: "Cancelled", sort: (o) => o.cancelledAt ?? o.at, render: (o) => <span className="t-caption">{clock(o.cancelledAt ?? o.at)}</span> },
+    { key: "stage", label: "At stage", sort: (o) => o.stage, csv: (o) => STAGE[o.stage], render: (o) => <span className="t-caption">{STAGE[o.stage]}</span> },
+    { key: "reason", label: "Reason", sort: (o) => o.cancelReason ?? "", render: (o) => <span className="t-caption">{o.cancelReason ?? "–"}</span> },
+    { key: "by", label: "By", sort: (o) => o.cancelledBy ?? "", render: (o) => <span className="t-caption">{o.cancelledBy ?? "–"}</span> },
+    { key: "ph", label: "Pharmacy", sort: (o) => o.phName, render: (o) => o.phName },
+    { key: "placed", label: "Placed", sort: (o) => o.at, render: (o) => <span className="t-caption">{clock(o.at)}</span> },
+    { key: "total", label: "Value", sort: (o) => o.total ?? 0, render: (o) => <span className="t-caption">{inr(o.total ?? 0)} · {o.pay === "cod" ? "cash" : o.paid ? "paid online" : "online"}</span> },
+  ];
+  const cxShown = cancelled.filter((o) => (!ph || o.phName === ph) && (!zone || zoneOf(o) === zone) && textMatch(q, o.id, o.phName, o.cancelReason, o.cancelledBy, o.address?.label));
   return (
     <div className="space-y-3">
+      <Tiles cols="lg:grid-cols-7" items={[
+        ["Live", open_.length], ["Waiting for pharmacy", open_.filter((o) => colOf(o) === "confirm").length], ["Packing, no rider", open_.filter((o) => colOf(o) === "packing").length, open_.some((o) => colOf(o) === "packing")],
+        ["Out for delivery", open_.filter((o) => o.stage === 2).length], ["Late now", lateNow, lateNow > 0], ["Close to late", atRisk, atRisk > 0], ["With a problem", open_.filter((o) => worst(o.id)).length, open_.some((o) => worst(o.id) === "red")],
+        ["Delivered today", done.length], ["On time today", done.length ? `${Math.round((onTime / done.length) * 100)}%` : "–", done.length > 0 && onTime / done.length < 0.9], ["Median order to door", median === null ? "–" : dur(median)],
+        ["Cancelled today", cancelled.length, cancelled.length > 0], ["Cash to collect", inr(codLive)], ["Value live", inr(open_.reduce((t, o) => t + (o.total ?? 0), 0))], ["Sold today", inr(done.reduce((t, o) => t + (o.total ?? 0), 0))],
+      ]} />
+      <Pills label="View" value={view} set={setView} options={[["board", "Board", shown.length], ["list", "List", shown.length], ["cancelled", "Cancelled today", cancelled.length]]} />
       <FilterBar active={active} clear={clear}>
-        <Search value={q} set={setQ} placeholder="Order, pharmacy, area, rider…" />
-        <Sel label="Pharmacy" all="Every pharmacy" value={ph} set={setPh} options={countBy(live, (o) => o.phName)} />
-        <Sel label="Rider" all="Any rider" value={rider} set={setRider} options={[["-", "No rider yet", live.filter((o) => !riderOf(o) && o.stage < 3).length], ...countBy(live, riderOf)]} />
-        <Sel label="Speed" all="Any speed" value={speed} set={setSpeed} options={countBy(live, (o) => o.speed, (k) => SPEED[k] ?? k)} />
-        <Toggle on={cash} set={setCash}>Cash</Toggle>
-        <Toggle on={rx} set={setRx}>Prescription</Toggle>
-        <Toggle on={risk} set={setRisk}>Late or close to late</Toggle>
-        <Toggle on={prob} set={setProb}>Has a problem</Toggle>
-        <select className={`${field} h-8`} value={sort} onChange={(e) => setSort(e.target.value as BSort)} aria-label="Sort cards">
-          {([["stage", "Longest in this stage first"], ["promise", "Closest to the promise first"], ["newest", "Newest order first"], ["pharmacy", "By pharmacy"]] as const).map(([k, t]) => <option key={k} value={k}>Sort: {t}</option>)}
-        </select>
-        <label className="t-caption flex items-center gap-1.5 text-ink-2"><input type="checkbox" checked={hideDone} onChange={(e) => setHideDone(e.target.checked)} /> Hide delivered</label>
+        <Search value={q} set={setQ} placeholder="Order, customer, medicine, pharmacy, PIN, rider…" width="w-72" />
+        <Sel label="Pharmacy" all="Every pharmacy" value={ph} set={setPh} options={countBy(view === "cancelled" ? cancelled : live, (o) => o.phName)} />
+        {snap.zones.length > 1 && <Sel label="Zone" all="Every zone" value={zone} set={setZone} options={countBy(view === "cancelled" ? cancelled : live, zoneOf)} />}
+        {view !== "cancelled" && <>
+          <Sel label="Rider" all="Any rider" value={rider} set={setRider} options={[["-", "No rider yet", live.filter((o) => !riderOf(o) && o.stage < 3).length], ...countBy(live, riderOf)]} />
+          <Sel label="Speed" all="Any speed" value={speed} set={setSpeed} options={countBy(live, (o) => o.speed, (k) => SPEED[k] ?? k)} />
+          <Sel label="Problem" all="Any problem kind" value={rule} set={setRule} options={ruleOpts} />
+          <Sel label="Urgency" all="Any urgency" value={level} set={setLevel} options={countBy(live.filter((o) => worst(o.id)), (o) => worst(o.id), (l) => (l === "red" ? "Urgent (red)" : "Soon (amber)"))} />
+          <Toggle on={cash} set={setCash}>Cash</Toggle>
+          <Toggle on={rx} set={setRx}>Prescription</Toggle>
+          <Toggle on={cold} set={setCold}>Cold chain</Toggle>
+          <Toggle on={split} set={setSplit}>Split into parcels</Toggle>
+          <Toggle on={risk} set={setRisk}>Late or close to late</Toggle>
+          <Toggle on={prob} set={setProb}>Has a problem</Toggle>
+          <Toggle on={unclaimed} set={setUnclaimed}>Problem nobody has taken</Toggle>
+        </>}
+        {view === "board" && <>
+          <select className={`${field} h-8`} value={sort} onChange={(e) => setSort(e.target.value as BSort)} aria-label="Sort cards">
+            {([["stage", "Longest in this stage first"], ["promise", "Closest to the promise first"], ["newest", "Newest order first"], ["pharmacy", "By pharmacy"], ["value", "Highest value first"]] as const).map(([k, t]) => <option key={k} value={k}>Sort: {t}</option>)}
+          </select>
+          <label className="t-caption flex items-center gap-1.5 text-ink-2"><input type="checkbox" checked={hideDone} onChange={(e) => setHideDone(e.target.checked)} /> Hide delivered</label>
+        </>}
       </FilterBar>
-      <div className="flex gap-3 overflow-x-auto pb-2">
+      {view === "list" && <DataTable rows={shown} cols={listCols} rowKey={(o) => o.id} initialSort={["promise", "asc"]} csvName="live-board" rowClass={(o) => (worst(o.id) === "red" ? "bg-red-bg/40" : "")} empty={live.length ? "No order matches these filters." : "No orders today yet."} />}
+      {view === "cancelled" && <DataTable rows={cxShown} cols={cxCols} rowKey={(o) => o.id} initialSort={["at", "desc"]} csvName="cancelled-today" empty={cancelled.length ? "No cancelled order matches." : "No orders cancelled today."} />}
+      {view === "board" && <div className="flex gap-3 overflow-x-auto pb-2">
       {COLS.filter((c) => !(hideDone && c.key === "done")).map((c) => {
-        const all = live.filter(c.test);
+        const inCol = live.filter(c.test);
         const list = shown.filter(c.test).sort(c.key === "done" ? (a, b) => (b.stageAt[3] ?? 0) - (a.stageAt[3] ?? 0) : order[sort]);
         const late = list.filter((o) => c.key !== "done" && promise(o, snap.now).late).length;
+        const oldest = c.key !== "done" && list.length ? Math.max(...list.map((o) => snap.now - since(o))) : 0;
         return (
           <section key={c.key} className="flex min-w-[190px] flex-1 flex-col rounded-2xl bg-surface-2 p-2">
-            <h3 className="t-caption flex items-center justify-between gap-1 px-1.5 py-1 font-bold text-ink-2">{c.title}
-              <span className="flex items-center gap-1">{late > 0 && <span className="rounded-full bg-red-bg px-1.5 text-red" title="Late">{late} late</span>}<span className="rounded-full bg-surface px-2 text-ink">{active ? `${list.length}/${all.length}` : list.length}</span></span>
+            <h3 className="t-caption flex items-center justify-between gap-1 px-1.5 pt-1 font-bold text-ink-2">{c.title}
+              <span className="flex items-center gap-1">{late > 0 && <span className="rounded-full bg-red-bg px-1.5 text-red" title="Late">{late} late</span>}<span className="rounded-full bg-surface px-2 text-ink">{active ? `${list.length}/${inCol.length}` : list.length}</span></span>
             </h3>
+            <p className="t-micro px-1.5 pb-1 text-muted">{list.length ? `${inr(list.reduce((t, o) => t + (o.total ?? 0), 0))}${oldest ? ` · longest ${ago(oldest)}` : ""}` : " "}</p>
             <div className="flex flex-col gap-2">
               {list.map((o) => {
-                const p = promise(o, snap.now), lv = worst(o.id);
+                const p = promise(o, snap.now), wp = worstP(o.id), lv = wp?.level;
                 return (
                   <button key={o.id} type="button" onClick={() => open(o.id)} className={`rounded-xl border bg-surface p-2.5 text-left shadow-sh1 hover:border-green ${lv === "red" ? "border-red" : lv === "amber" ? "border-gold" : "border-line"}`}>
-                    <div className="flex items-center gap-1.5"><span className="t-title flex-1">#{o.id}</span>{o.lines.some((l) => l.rx) && <Chip tone="red">Rx</Chip>}{o.speed === "express" && <Chip tone="amber">Express</Chip>}{o.pay === "cod" && <Chip>Cash</Chip>}</div>
-                    <p className="t-caption truncate text-muted">{o.phName} → {o.address?.label ?? "customer"}</p>
-                    <p className="t-caption text-ink-2">{c.key === "done" ? `Delivered ${clock(o.stageAt[3] ?? o.at)}` : `${ago(snap.now - since(o))} in this stage`}{o.parcels.length ? ` · ${o.parcels.filter((x) => !x.cancelled).length} parcels` : ""}</p>
+                    <div className="flex items-center gap-1.5"><span className="t-title flex-1">#{o.id}</span>{o.lines.some((l) => l.rx) && <Chip tone="red">Rx</Chip>}{o.speed === "express" && <Chip tone="amber">Express</Chip>}{o.coldChain && <Chip>Cold</Chip>}{o.pay === "cod" && <Chip>Cash</Chip>}</div>
+                    <p className="t-caption truncate text-muted">{o.phName} → {o.address?.label ?? "customer"}{o.address?.pin ? ` · ${o.address.pin}` : ""}</p>
+                    <p className="t-caption text-ink-2">{c.key === "done" ? `Delivered ${clock(o.stageAt[3] ?? o.at)} · took ${dur(((o.stageAt[3] ?? o.at) - o.at) / 60000)}` : `${ago(snap.now - since(o))} in this stage`}{o.parcels.length ? ` · ${o.parcels.filter((x) => !x.cancelled).length} parcels` : ""}</p>
                     <p className="t-micro text-muted">{inr(o.total ?? 0)} · {o.lines.reduce((n, l) => n + l.qty, 0)} items{riderOf(o) ? ` · 🛵 ${riderOf(o)}` : ""} · placed {clock(o.at)}</p>
+                    {wp && c.key !== "done" && <p className={`t-micro mt-1 font-semibold ${lv === "red" ? "text-red" : "text-gold-ink"}`}>{wp.title}{claimedBy(o.id) ? ` · with ${claimedBy(o.id)}` : " · nobody has it"}</p>}
                     {c.key !== "done" && (
                       <div className="mt-1.5">
                         <div className="h-1.5 overflow-hidden rounded-full bg-surface-3"><div className={`h-full ${p.late ? "bg-red" : p.pct > 80 ? "bg-gold" : "bg-green"}`} style={{ width: `${o.deadline ? p.pct : 0}%` }} /></div>
@@ -214,12 +295,12 @@ export function Board({ snap, open }: { snap: Snap; open: Open }) {
                   </button>
                 );
               })}
-              {list.length === 0 && <p className="t-caption px-1.5 py-3 text-center text-muted">{all.length ? "None match" : "None"}</p>}
+              {list.length === 0 && <p className="t-caption px-1.5 py-3 text-center text-muted">{inCol.length ? "None match" : "None"}</p>}
             </div>
           </section>
         );
       })}
-      </div>
+      </div>}
     </div>
   );
 }
