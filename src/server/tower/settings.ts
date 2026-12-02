@@ -1,8 +1,10 @@
-import { dbGet, dbSet } from "../db";
+import { randomBytes } from "node:crypto";
+import { dbAdd, dbGet, dbGetMany, dbList, dbSet } from "../db";
+import { settingsChanges, type Change, type Names } from "@/lib/tower-settings-fields";
 import { HttpError } from "../http";
 import { PHARMACIES } from "@/lib/data";
 import { TIMERS, type Timers } from "./rules";
-import { listStaff, type Role, type Staff } from "./staff";
+import { listStaff, ROLE_NAME, type Role, type Staff } from "./staff";
 
 /**
  * Control tower settings, changed by a city manager on the Settings screen (spec item 14) instead of in code:
@@ -108,7 +110,7 @@ const num = (v: unknown, min: number, max: number, what: string) => {
 const slug = (v: unknown) => String(v ?? "").trim().toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 24);
 
 /** Checks and saves a new version from the Settings screen. City managers only. Returns the saved settings. */
-export async function saveSettings(by: Staff, input: unknown): Promise<Settings> {
+export async function saveSettings(by: Staff, input: unknown): Promise<Settings & { changes: Change[] }> {
   if (by.role !== "manager") throw new HttpError(403, "Only a city manager changes settings");
   const b = (input ?? {}) as Partial<Settings>;
   const cur = await getSettings();
@@ -177,8 +179,32 @@ export async function saveSettings(by: Staff, input: unknown): Promise<Settings>
     farDeliveryM: num(o.farDeliveryM, 50, 5000, "Distance that flags a delivery as far from the address (m)"),
   };
   const next: Settings = { timers, creditLimit, approvals, riderCashLimit, cities, scopes, dashboardStores, compliance, riderPay, business, ops, updatedAt: Date.now(), updatedBy: by.name };
+  const changes = settingsChanges(cur, next, settingNames());
+  if (!changes.length) return Object.assign(cur, { changes }); // nothing to save (the Settings screen says so)
   await dbSet("tower", "settings", next);
-  return next;
+  await recordVersion(by, next, changes, typeof (input as { note?: unknown })?.note === "string" ? String((input as { note: string }).note).trim().slice(0, 300) : "");
+  return Object.assign(next, { changes });
+}
+
+// ------------------------------------------------------------------ change history
+/** Names used to describe a change in words (pharmacy and staff names instead of ids). */
+export function settingNames(): Names {
+  return { pharmacies: Object.fromEntries(PHARMACIES.map((p) => [p.id, p.name])), staff: Object.fromEntries(listStaff().map((s) => [s.id, s.name])) };
+}
+export type SettingsVersion = { key: string; at: number; by: string; name: string; role: string; changes: Change[]; note?: string };
+/** Every save keeps the whole version and what changed, so a manager can see who changed what and load an old version back. */
+async function recordVersion(by: Staff, next: Settings, changes: Change[], note: string) {
+  const key = `setver:${Date.now().toString(36).padStart(9, "0")}-${randomBytes(4).toString("hex")}`;
+  await dbAdd("tower", key, { at: Date.now(), by: by.id, name: by.name, role: ROLE_NAME[by.role], changes, note: note || undefined, settings: next });
+}
+export async function settingsHistory(from: number, to: number): Promise<SettingsVersion[]> {
+  const keys = (await dbList("tower", "setver:")).sort().reverse();
+  const docs = await dbGetMany<Omit<SettingsVersion, "key"> & { settings?: Settings }>("tower", keys);
+  return docs.filter((x) => x.value.at >= from && x.value.at < to).map(({ key, value: { settings: _s, ...v } }) => ({ ...v, key })); // eslint-disable-line @typescript-eslint/no-unused-vars
+}
+export async function settingsVersion(key: string): Promise<Settings | null> {
+  if (!/^setver:[a-z0-9]+-[a-f0-9]+$/.test(key)) return null;
+  return (await dbGet<{ settings: Settings }>("tower", key))?.settings ?? null;
 }
 
 /** Which city and zone a pharmacy belongs to (null if it is in no zone yet). */
@@ -206,5 +232,7 @@ export async function setRain(by: Staff, on: boolean): Promise<Settings> {
   const cur = await getSettings();
   const next = { ...cur, ops: { ...cur.ops, rain: on }, updatedAt: Date.now(), updatedBy: by.name };
   await dbSet("tower", "settings", next);
+  const changes = settingsChanges(cur, next, settingNames());
+  if (changes.length) await recordVersion(by, next, changes, "");
   return next;
 }
