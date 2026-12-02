@@ -49,6 +49,7 @@ The staff screen that watches every live order and lists only the ones that need
 - **Instant updates:** `/api/stream` tells staff screens about any change within about a second; screens also refresh every 15 s as a safety net.
 - **Reports:** shift and weekly numbers, problems by type, staff actions, and an orders CSV.
 
+- **Shift handover:** today's figures and open problems by person and by kind; the lead writes the note, tags incidents (accident, theft, abuse, cold chain, short of riders, app down and more), can paste in the open-problems list, and the figures at that moment are saved with it. History for any dates with search, writer and tag filters, waiting/read status, sorting, and how long each took to be read.
 - **Compliance tab** (shift leads, city managers, support; not desk agents): H1 register with CSV, batch recall (which customers got a batch; full phone numbers for managers only, logged), cold-chain readings, customer privacy requests, data breach log with the 72-hour steps, rider concerns, and the rider welfare-fee report. Due dates come from Settings → Compliance and riders.
 
 ## Operations (Tier 2, all in the tower)

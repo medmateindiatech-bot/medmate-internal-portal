@@ -8,7 +8,7 @@ import { channel, outbox, resend } from "@/server/notify";
 import { earnings, markPayout, partner, partnerAlerts, pharmacyActivity, riderRecords, saveRider, savePartner, setRiderStatus } from "@/server/partners";
 import { businessCards, promotedNow, subOf, syncStores } from "@/server/business";
 import { importStock, setOut, stockOf } from "@/server/stock";
-import { logAction } from "@/server/tower/service";
+import { HANDOVER_TAGS, listHandovers, logAction } from "@/server/tower/service";
 import { orderRows } from "@/server/user";
 import { getSettings, setRain } from "@/server/tower/settings";
 import { requireStaff, type Staff } from "@/server/tower/staff";
@@ -91,6 +91,7 @@ export const GET = handle(async (req) => {
     }).sort((x, y) => y.at - x.at);
     return json({ items, from, to });
   }
+  if (view === "handovers") return json({ items: await listHandovers(from, to), tags: HANDOVER_TAGS });
   if (view === "case_rule") {
     const c = (await listCases({})).find((x) => x.id === q.get("id"));
     if (!c) throw new HttpError(404, "Case not found");

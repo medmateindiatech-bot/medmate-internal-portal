@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { ago, Button, Chip, clock, field, FIX, inr, LEVEL, post, promise, RULE_NAME, SPEED, STAGE, type LogLine, type Prob, type Snap, type TowerOrder } from "./kit";
-import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch } from "./grid";
+import { countBy, DataTable, FilterBar, Pills, Search, Sel, Tiles, Toggle, textMatch } from "./grid";
+import { Err, iso, useOps } from "./ops";
 
 type Open = (id: string) => void;
 type Done = (msg: string) => void;
@@ -225,16 +226,46 @@ export function Board({ snap, open }: { snap: Snap; open: Open }) {
 
 // ------------------------------------------------------------------ S6 · Riders now
 // ------------------------------------------------------------------ S7 · Shift handover
+const TAGS: Record<string, string> = { accident: "Accident", theft: "Theft or loss", abuse: "Abuse or harassment", cold: "Cold chain", pharmacy: "Pharmacy problem", riders: "Short of riders", app: "App or system down", payment: "Payment problem", customer: "Difficult customer", other: "Other" };
 export function Handover({ snap, onDone }: { snap: Snap; onDone: Done }) {
   const [text, setText] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
+  const [period, setPeriod] = useState("7");
+  const [custom, setCustom] = useState({ from: iso(snap.now - 6 * 864e5), to: iso(snap.now) });
+  const [from, to] = period === "custom" ? [custom.from, custom.to] : [iso(snap.now - (Number(period) - 1) * 864e5), iso(snap.now)];
+  const { d, err, reload } = useOps(`view=handovers&from=${from}&to=${to}`);
+  const [q, setQ] = useState("");
+  const [who, setWho] = useState("");
+  const [tag, setTag] = useState("");
+  const [show, setShow] = useState("all");
+  const [sort, setSort] = useState("newest");
   const open = snap.problems.filter((p) => p.level !== "grey");
   const byWho = open.reduce<Record<string, number>>((m, p) => { const k = snap.claims[p.id]?.name ?? "Unclaimed"; m[k] = (m[k] ?? 0) + 1; return m; }, {});
-  const save = async () => { const r = await post({ action: "handover", text, open: open.length }); if (r.ok) setText(""); onDone(r.ok ? "Handover saved" : r.error ?? "Could not save"); };
-  const ack = async (key: string) => { const r = await post({ action: "handover_ack", key }); onDone(r.ok ? "Handover acknowledged" : r.error ?? "Could not save"); };
+  const byRule = open.reduce<Record<string, number>>((m, p) => { const k = RULE_NAME[p.rule] ?? p.rule; m[k] = (m[k] ?? 0) + 1; return m; }, {});
   const s = snap.stats;
+  const save = async () => {
+    const r = await post({ action: "handover", text, open: open.length, tags, stats: { delivered: s.deliveredToday, onTimePct: s.onTimePct, cancelled: s.cancelledToday, live: s.live, needsPerson: s.needsPerson } });
+    if (r.ok) { setText(""); setTags([]); reload(); }
+    onDone(r.ok ? "Handover saved" : r.error ?? "Could not save");
+  };
+  const ack = async (key: string) => { const r = await post({ action: "handover_ack", key }); if (r.ok) reload(); onDone(r.ok ? "Handover acknowledged" : r.error ?? "Could not save"); };
+  const fill = () => {
+    const lines = [`Open problems: ${open.length}${Object.keys(byRule).length ? ` (${Object.entries(byRule).map(([k, v]) => `${k} ${v}`).join(", ")})` : ""}`, `With: ${Object.entries(byWho).map(([k, v]) => `${k} ${v}`).join(", ") || "nobody"}`,
+      ...open.filter((p) => p.level === "red").slice(0, 15).map((p) => `- #${p.orderId}: ${p.title}${snap.claims[p.id] ? ` (${snap.claims[p.id].name})` : ""}`)];
+    setText((t) => (t ? `${t}\n` : "") + lines.join("\n"));
+  };
+  type H = Snap["handovers"][number] & { tags?: string[]; stats?: { delivered: number; onTimePct: number | null; cancelled: number; live: number; needsPerson: number } };
+  const items: H[] = d?.items ?? [];
+  const base = items.filter((h) => (!who || h.name === who) && (!tag || (h.tags ?? []).includes(tag)) && textMatch(q, h.text, h.name, h.ackBy, ...(h.tags ?? []).map((t) => TAGS[t])));
+  const shown = base.filter((h) => show === "all" || (show === "waiting" ? !h.ackBy : !!h.ackBy))
+    .sort((a, b) => (sort === "oldest" ? a.at - b.at : sort === "open" ? b.open - a.open : sort === "slow" ? ((b.ackAt ?? snap.now) - b.at) - ((a.ackAt ?? snap.now) - a.at) : b.at - a.at));
+  const acked = items.filter((h) => h.ackAt);
+  const avgAck = acked.length ? Math.round(acked.reduce((t, h) => t + (h.ackAt! - h.at), 0) / acked.length / 60000) : null;
+  const dur = (m: number) => (m < 1 ? "under 1 min" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`);
+  const stamp = (t: number) => new Date(t).toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      <section className="space-y-3 rounded-2xl border border-line bg-surface p-4">
+    <div className="grid gap-4 lg:grid-cols-[2fr_3fr]">
+      <section className="space-y-3 self-start rounded-2xl border border-line bg-surface p-4">
         <h3 className="t-h3">This shift so far</h3>
         <dl className="grid grid-cols-2 gap-2 text-sm">
           {[["Delivered today", s.deliveredToday], ["On time", s.onTimePct === null ? "–" : `${s.onTimePct}%`], ["Cancelled today", s.cancelledToday], ["Live orders", s.live], ["Open problems", open.length], ["Orders needing a person", `${s.needsPerson}%`]].map(([k, v]) => (
@@ -242,23 +273,42 @@ export function Handover({ snap, onDone }: { snap: Snap; onDone: Done }) {
           ))}
         </dl>
         <p className="t-caption text-ink-2">Open problems by person: {Object.entries(byWho).map(([k, v]) => `${k} ${v}`).join(" · ") || "none"}</p>
+        <p className="t-caption text-ink-2">By kind: {Object.entries(byRule).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(" · ") || "none"}</p>
         {snap.me.canLead ? (
           <>
-            <textarea rows={6} className="w-full rounded-lg border border-line-2 bg-surface px-3 py-2 text-sm outline-none focus:border-green" placeholder="What the next shift must know: open problems, pharmacies acting up, riders short, incidents (accident, theft, abuse, cold-chain)…" value={text} onChange={(e) => setText(e.target.value)} />
-            <Button disabled={!text.trim()} onClick={save}>Save handover</Button>
+            <textarea rows={7} className="w-full rounded-lg border border-line-2 bg-surface px-3 py-2 text-sm outline-none focus:border-green" placeholder="What the next shift must know: open problems, pharmacies acting up, riders short, incidents (accident, theft, abuse, cold-chain)…" value={text} onChange={(e) => setText(e.target.value.slice(0, 2000))} />
+            <div className="flex flex-wrap items-center gap-1.5"><span className="t-caption text-ink-2">Tag it:</span>{Object.entries(TAGS).map(([k, t]) => <Toggle key={k} on={tags.includes(k)} set={(v) => setTags((t) => (v ? [...t, k] : t.filter((x) => x !== k)))}>{t}</Toggle>)}</div>
+            <div className="flex flex-wrap items-center gap-2"><Button disabled={!text.trim()} onClick={save}>Save handover</Button><Button tone="ghost" onClick={fill}>Add the open problems list</Button><span className="t-caption text-muted">{text.length}/2000 · today's figures are saved with it</span></div>
           </>
         ) : <p className="t-caption text-muted">The shift lead writes the handover.</p>}
       </section>
-      <section className="space-y-2 rounded-2xl border border-line bg-surface p-4">
-        <h3 className="t-h3">Recent handovers</h3>
-        {snap.handovers.length === 0 && <p className="t-caption text-muted">None yet.</p>}
-        {snap.handovers.map((h) => (
-          <article key={h.key} className="rounded-xl border border-line p-3">
-            <p className="t-caption text-muted">{new Date(h.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} · {h.name} · {h.open} open problems</p>
-            <p className="mt-1 whitespace-pre-wrap text-sm">{h.text}</p>
-            <div className="mt-2">{h.ackBy ? <Chip tone="green">Acknowledged by {h.ackBy} at {clock(h.ackAt ?? h.at)}</Chip> : snap.me.canLead && h.by !== snap.me.id ? <Button small tone="secondary" onClick={() => ack(h.key)}>I've read this</Button> : <Chip tone="amber">Waiting for the next lead</Chip>}</div>
-          </article>
-        ))}
+      <section className="space-y-3 rounded-2xl border border-line bg-surface p-4">
+        <div className="flex flex-wrap items-center gap-2"><h3 className="t-h3 mr-auto">Handovers</h3>
+          <Pills label="Period" value={period} set={setPeriod} options={[["1", "Today"], ["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["custom", "Choose dates"]]} />
+          {period === "custom" && <span className="flex items-center gap-1.5 text-sm"><input type="date" className={`${field} h-8`} value={custom.from} max={custom.to} onChange={(e) => setCustom({ ...custom, from: e.target.value })} aria-label="From" />to<input type="date" className={`${field} h-8`} value={custom.to} min={custom.from} max={iso(snap.now)} onChange={(e) => setCustom({ ...custom, to: e.target.value })} aria-label="To" /></span>}
+        </div>
+        <Err e={err} />
+        {d && <>
+          <Tiles cols="lg:grid-cols-5" items={[["Handovers", items.length], ["Waiting to be read", items.filter((h) => !h.ackBy).length, items.some((h) => !h.ackBy && snap.now - h.at > 2 * 3600e3)], ["Average time to read", avgAck === null ? "–" : dur(avgAck)], ["Open problems handed over (avg)", items.length ? Math.round(items.reduce((t, h) => t + h.open, 0) / items.length) : "–"], ["Tagged with an incident", items.filter((h) => (h.tags ?? []).some((t) => ["accident", "theft", "abuse", "cold"].includes(t))).length]]} />
+          <div className="space-y-2">
+            <Pills label="Show" value={show} set={setShow} options={[["all", "All", base.length], ["waiting", "Waiting to be read", base.filter((h) => !h.ackBy).length], ["read", "Read", base.filter((h) => h.ackBy).length]]} />
+            <FilterBar active={show !== "all" || !!(q || who || tag)} clear={() => { setShow("all"); setQ(""); setWho(""); setTag(""); }}>
+              <Search value={q} set={setQ} placeholder="Words, order number, name" />
+              <Sel label="Written by" all="Anyone" value={who} set={setWho} options={countBy(items, (h) => h.name)} />
+              <Sel label="Tag" all="Any tag" value={tag} set={setTag} options={countBy(items.flatMap((h) => h.tags ?? []), (t) => t, (t) => TAGS[t] ?? t)} />
+              <select className={`${field} h-8`} value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="open">Most open problems first</option><option value="slow">Slowest to be read first</option></select>
+            </FilterBar>
+          </div>
+          {shown.length === 0 && <p className="t-caption text-muted">{items.length ? "No handover matches these filters." : "No handovers in these dates."}</p>}
+          {shown.map((h) => (
+            <article key={h.key} className={`rounded-xl border p-3 ${h.ackBy ? "border-line" : "border-gold"}`}>
+              <p className="t-caption flex flex-wrap items-center gap-x-2 text-muted"><b className="text-ink">{stamp(h.at)}</b><span>{h.name}</span><span>{h.open} open problems</span>{(h.tags ?? []).map((t) => <Chip key={t} tone={["accident", "theft", "abuse", "cold"].includes(t) ? "red" : "plain"}>{TAGS[t] ?? t}</Chip>)}</p>
+              {h.stats && <p className="t-micro mt-0.5 text-muted">At the time: {h.stats.delivered} delivered · {h.stats.onTimePct === null ? "–" : `${h.stats.onTimePct}%`} on time · {h.stats.cancelled} cancelled · {h.stats.live} live · {h.stats.needsPerson}% needed a person</p>}
+              <p className="mt-1 whitespace-pre-wrap text-sm">{h.text}</p>
+              <div className="mt-2">{h.ackBy ? <Chip tone="green">Read by {h.ackBy}, {stamp(h.ackAt ?? h.at)} ({dur(Math.round(((h.ackAt ?? h.at) - h.at) / 60000))} later)</Chip> : snap.me.canLead && h.by !== snap.me.id ? <Button small tone="secondary" onClick={() => ack(h.key)}>I've read this</Button> : <Chip tone="amber">Waiting for the next lead · {dur(Math.round((snap.now - h.at) / 60000))}</Chip>}</div>
+            </article>
+          ))}
+        </>}
       </section>
     </div>
   );

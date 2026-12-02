@@ -45,7 +45,9 @@ const clip = (v: unknown, n: number) => (typeof v === "string" ? v.trim().slice(
 type Claim = { by: string; name: string; at: number };
 type RiderDoc = { name: string; phone: string; onDuty: boolean; since?: number; seen?: number; sos?: { at: number; lat?: number; lng?: number; cleared?: boolean }; deposits?: { at: number; amount: number; by: string }[] };
 export type LogLine = { at: number; by: string; name: string; role: string; action: string; orderId?: string; parcel?: number; detail?: string; amount?: number };
-type Handover = { key: string; at: number; by: string; name: string; text: string; open: number; ackBy?: string; ackAt?: number };
+/** Things a handover can be tagged with, so leads can find every handover about, say, a cold-chain problem. */
+export const HANDOVER_TAGS = { accident: "Accident", theft: "Theft or loss", abuse: "Abuse or harassment", cold: "Cold chain", pharmacy: "Pharmacy problem", riders: "Short of riders", app: "App or system down", payment: "Payment problem", customer: "Difficult customer", other: "Other" } as const;
+type Handover = { key: string; at: number; by: string; name: string; text: string; open: number; tags?: string[]; stats?: { delivered: number; onTimePct: number | null; cancelled: number; live: number; needsPerson: number }; ackBy?: string; ackAt?: number };
 
 /** Time-ordered unique key part: sorts by time as text, and never collides between two writers. */
 const stamp = () => `${Date.now().toString(36).padStart(9, "0")}-${randomBytes(4).toString("hex")}`;
@@ -83,6 +85,13 @@ async function liveClaims(): Promise<Record<string, Claim>> {
   return out;
 }
 
+/** Every handover written between two times (newest first), with who acknowledged it. */
+export async function listHandovers(from: number, to: number): Promise<Handover[]> {
+  const keys = (await dbList("tower", "handover:")).sort().reverse();
+  const docs = await dbGetMany<Omit<Handover, "key">>("tower", keys);
+  const acks = new Map((await dbGetMany<{ by: string; at: number }>("tower", keys.map((k) => `handoverack:${k}`))).map((x) => [x.key.slice("handoverack:".length), x.value]));
+  return docs.filter((x) => x.value.at >= from && x.value.at < to).map((x) => ({ ...x.value, key: x.key, ackBy: acks.get(x.key)?.by, ackAt: acks.get(x.key)?.at }));
+}
 async function recentHandovers(n: number): Promise<Handover[]> {
   const keys = (await dbList("tower", "handover:")).sort().reverse().slice(0, n);
   return Promise.all(keys.map(async (key) => {
@@ -571,7 +580,11 @@ export async function act(s: Staff, b: ActBody): Promise<Record<string, unknown>
       if (!can(s, "handover")) throw new HttpError(403, "Only a shift lead or city manager writes the handover");
       const text = clip(b.text, 2000);
       if (!text) throw new HttpError(400, "Write the handover first");
-      await dbAdd("tower", `handover:${stamp()}`, { at: Date.now(), by: s.id, name: s.name, text, open: Math.max(0, Math.round(Number(b.open) || 0)) });
+      const tags = Array.isArray(b.tags) ? [...new Set(b.tags.filter((t): t is string => typeof t === "string" && t in HANDOVER_TAGS))] : [];
+      const st = (b.stats ?? {}) as Record<string, unknown>;
+      const n = (v: unknown) => Math.max(0, Math.round(Number(v) || 0));
+      const stats = { delivered: n(st.delivered), onTimePct: st.onTimePct === null || st.onTimePct === undefined ? null : Math.min(100, n(st.onTimePct)), cancelled: n(st.cancelled), live: n(st.live), needsPerson: Math.min(100, n(st.needsPerson)) };
+      await dbAdd("tower", `handover:${stamp()}`, { at: Date.now(), by: s.id, name: s.name, text, open: n(b.open), tags, stats });
       await log(s, { action: "handover", detail: "Shift handover written" });
       return {};
     }
