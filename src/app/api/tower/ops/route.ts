@@ -72,6 +72,25 @@ export const GET = handle(async (req) => {
       kinds: CASE_KINDS, sources: CASE_SOURCES, caseHours: s.ops.caseHours, autoRefundUpTo: s.ops.autoRefundUpTo,
     });
   }
+  if (view === "returns") {
+    // Every return reported in the period, plus any still waiting, with the order, pharmacy, riders and outcome.
+    type Ret = { id: string; at: number; items: { id: string; qty: number }[]; reason: string; note?: string; want: string; status: string; amount?: number; refundTo?: string; pickup?: boolean; pickedAt?: number; pickedBy?: { name?: string }; decidedAt?: number; decision?: string };
+    type O = { id: string; at: number; phId?: string; total?: number; pay?: string; stageAt?: number[]; rider?: { name?: string }; lines?: { id: string; qty: number; price?: number }[]; ret?: Ret };
+    const rows = (await orderRows({ placedSince: from - 7 * 864e5, live: true })).filter((r) => (r.data as O).ret);
+    const items = rows.map((r) => ({ r, o: r.data as O })).filter(({ o }) => (o.ret!.at >= from && o.ret!.at < to) || o.ret!.status === "reported" || o.ret!.status === "replacing").map(({ r, o }) => {
+      const t = o.ret!;
+      const price = (id: string) => o.lines?.find((l) => l.id === id)?.price ?? product(id)?.price ?? 0;
+      const delivered = o.stageAt?.[3] ?? null;
+      return {
+        id: t.id, orderId: o.id, at: t.at, reason: t.reason, want: t.want, status: t.status, note: t.note ?? "", decision: t.decision ?? "",
+        items: t.items.map((it) => `${it.qty} × ${product(it.id)?.name ?? it.id}`), qty: t.items.reduce((n, it) => n + it.qty, 0), value: t.items.reduce((n, it) => n + price(it.id) * it.qty, 0),
+        amount: t.amount ?? null, refundTo: t.refundTo ?? null, pickup: !!t.pickup, pickedAt: t.pickedAt ?? null, pickedBy: t.pickedBy?.name ?? null, decidedAt: t.decidedAt ?? null,
+        pharmacy: o.phId ? pharmacy(o.phId).name : "", rider: o.rider?.name ?? null, customer: r.cust_name ?? "", phone: mask(r.phone), last4: r.phone.slice(-4),
+        pay: o.pay ?? "", orderTotal: Number(o.total) || 0, deliveredAt: delivered, afterHours: delivered ? Math.round(((t.at - delivered) / 3600e3) * 10) / 10 : null,
+      };
+    }).sort((x, y) => y.at - x.at);
+    return json({ items, from, to });
+  }
   if (view === "case_rule") {
     const c = (await listCases({})).find((x) => x.id === q.get("id"));
     if (!c) throw new HttpError(404, "Case not found");
