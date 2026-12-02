@@ -134,21 +134,44 @@ export function countBy<T>(rows: T[], key: (r: T) => string | null | undefined, 
   return [...m.entries()].map(([k, n]) => [k, label(k), n] as [string, string, number]).sort((a, b) => a[1].localeCompare(b[1]));
 }
 
-/** A row of filters with a "Clear filters" link when any is set. */
+/**
+ * A row of filters with a "Clear filters" link when any is set. On a phone the filters fold behind one "Filters"
+ * button (showing whether any is on), so the list itself stays on the first screen.
+ */
 export function FilterBar({ children, active, clear }: { children: React.ReactNode; active: boolean; clear: () => void }) {
+  const [open, setOpen] = useState(false);
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {children}
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className={`h-8 rounded-full px-3 text-[13px] font-semibold sm:hidden ${active ? "bg-gold-100 text-gold-ink ring-1 ring-gold" : "border border-line-2 bg-surface text-ink-2"}`}>
+        {open ? "Hide filters" : active ? "Filters · on" : "Filters"}
+      </button>
+      <div className={`${open ? "flex" : "hidden"} w-full flex-wrap items-center gap-2 sm:contents`}>{children}</div>
       {active && <button type="button" className="t-caption font-semibold text-green-700 underline" onClick={clear}>Clear filters</button>}
     </div>
   );
 }
 
-/** A row of summary tiles; a tile with warn set is gold. */
-export function Tiles({ items, cols = "lg:grid-cols-6" }: { items: [string, React.ReactNode, boolean?][]; cols?: string }) {
+/**
+ * One summary tile: [label, value, warn?] or, for more, an object. A tile with onClick is a filter: clicking it shows
+ * only those rows, and it stays outlined while that filter is on (click again to clear).
+ */
+export type Tile = [string, React.ReactNode, boolean?] | {
+  label: string; value: React.ReactNode; warn?: boolean; bad?: boolean; hint?: string; sub?: React.ReactNode;
+  onClick?: () => void; active?: boolean;
+};
+
+/** A row of summary tiles; a warn tile is gold, a bad tile red. On a phone they become one row to swipe, so the list stays near the top. */
+export function Tiles({ items, cols = "lg:grid-cols-6" }: { items: Tile[]; cols?: string }) {
   return (
-    <dl className={`grid grid-cols-2 gap-2 sm:grid-cols-4 ${cols}`}>
-      {items.map(([k, v, warn]) => <div key={k} className={`rounded-xl px-3 py-2 ${warn ? "bg-gold-100 ring-1 ring-gold" : "bg-surface ring-1 ring-line"}`}><dt className="t-caption text-muted">{k}</dt><dd className="text-lg font-bold">{v}</dd></div>)}
+    <dl className={`-mx-3 flex snap-x scroll-px-3 gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:grid sm:grid-cols-4 sm:overflow-visible sm:px-0 sm:pb-0 ${cols}`}>
+      {items.map((it) => {
+        const t = Array.isArray(it) ? { label: it[0], value: it[1], warn: it[2] } : it;
+        const tone = t.bad ? "bg-red-bg ring-1 ring-red/40" : t.warn ? "bg-gold-100 ring-1 ring-gold" : "bg-surface ring-1 ring-line";
+        const body = <><dt className="t-caption text-muted">{t.label}</dt><dd className={`text-lg font-bold tabular-nums ${t.bad ? "text-red" : ""}`}>{t.value}</dd>{t.sub && <dd className="t-caption text-muted">{t.sub}</dd>}</>;
+        return t.onClick
+          ? <div key={t.label} title={t.hint} className="min-w-[9.5rem] shrink-0 snap-start sm:min-w-0"><button type="button" onClick={t.onClick} aria-pressed={!!t.active} className={`h-full w-full rounded-xl px-3 py-2 text-left transition hover:ring-2 hover:ring-green ${tone} ${t.active ? "ring-2 !ring-forest" : ""}`}>{body}</button></div>
+          : <div key={t.label} title={t.hint} className={`min-w-[9.5rem] shrink-0 snap-start rounded-xl px-3 py-2 sm:min-w-0 ${tone}`}>{body}</div>;
+      })}
     </dl>
   );
 }

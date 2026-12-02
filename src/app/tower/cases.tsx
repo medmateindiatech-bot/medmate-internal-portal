@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button, Chip, clock, field, inr } from "./kit";
 import { Box, Err, iso, opsAct, useOps } from "./ops";
-import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, type Col } from "./grid";
+import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, Tiles, type Col } from "./grid";
 
 /**
  * Customer support cases (Tier 2): complaints from calls, WhatsApp, email and low ratings, each with a deadline,
@@ -92,9 +92,7 @@ export function Cases({ role, me }: { role: string; me: string }) {
   const S = (k: keyof typeof sel) => (v: string) => setSel({ ...sel, [k]: v });
   return (
     <div className="space-y-4">
-      {d && <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
-        {tiles.map(([k, v, warn]) => <div key={k} className={`rounded-xl px-3 py-2 ${warn ? "bg-gold-100 ring-1 ring-gold" : "bg-surface ring-1 ring-line"}`}><dt className="t-caption text-muted">{k}</dt><dd className="text-lg font-bold">{v}</dd></div>)}
-      </dl>}
+      {d && <Tiles items={tiles} cols="lg:grid-cols-6" />}
       <Box title={`Customer cases${d ? ` · ${shown.length} shown` : ""}`} right={<>
         <Pills label="Opened in" value={period} set={setPeriod} options={[["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["365", "1 year"]]} />
         {can && <Button small onClick={() => setAdding(!adding)}>{adding ? "Close" : "New case"}</Button>}

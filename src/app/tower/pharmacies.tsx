@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { localityOf } from "@/server/ops-math";
 import { ago, Button, Chip, inr, post, type Snap } from "./kit";
-import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, type Col } from "./grid";
+import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, Tiles, type Col } from "./grid";
 import { Err, iso, useOps, when } from "./ops";
 
 /**
@@ -114,9 +114,7 @@ export function Pharmacies({ snap, onDone }: { snap: Snap; onDone: (m: string) =
         <Toggle on={need.promoted} set={toggleNeed("promoted")}>Promoted</Toggle>
         <Toggle on={need.dashboard} set={toggleNeed("dashboard")}>On dashboard</Toggle>
       </FilterBar>
-      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-        {tiles.map(([k, v]) => <div key={k} className="rounded-xl border border-line bg-surface px-3 py-2"><dt className="t-caption text-muted">{k}</dt><dd className="t-h3">{v}</dd></div>)}
-      </dl>
+      <Tiles items={tiles} cols="lg:grid-cols-5" />
       <DataTable rows={shown} cols={cols} rowKey={(r) => r.id} initialSort={["waiting", "desc"]} csvName={`pharmacies-${period}`} empty="No pharmacy matches these filters."
         rowClass={(r) => (r.notConfirming ? "bg-gold-50/60" : r.state === "paused" ? "bg-surface-2/60" : "")}
         footer={`"Mark closed today" is recorded for the team and Partner Success. Accepted below 80% and any missed offers are in red. Contact numbers are kept in Operations → Pharmacy partners.`} />

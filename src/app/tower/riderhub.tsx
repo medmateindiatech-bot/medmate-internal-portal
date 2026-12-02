@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ago, Button, Chip, clock, field, inr, post, type Snap } from "./kit";
 import { Alerts, Box, date, Err, iso, Table, useRange, when } from "./ops";
-import { DataTable, FilterBar, Pills, Search, Toggle, textMatch, type Col } from "./grid";
+import { DataTable, FilterBar, Pills, Search, Toggle, textMatch, Tiles, type Col } from "./grid";
 
 /**
  * Riders tab (tower): live duty, cash held and hand-ins, orders waiting for a rider; who is delivering, going to a pickup, free, off duty or suspended right now; and for each rider a
@@ -126,9 +126,7 @@ export function RiderHub({ role, live }: { role: string; live: Live }) {
       <Box title={`Waiting for a rider · ${waiting.length}`} note={`${freeNow} on duty and free right now.`}>
         {waiting.length === 0 ? <p className="t-caption text-muted">Every packed order has a rider.</p> : <div className="flex flex-wrap gap-1.5">{[...waiting].sort((a, b) => (a.stageAt[1] ?? a.at) - (b.stageAt[1] ?? b.at)).map((o) => <button key={o.id} type="button" onClick={() => live.open(o.id)} className="rounded-lg bg-surface-2 px-3 py-1.5 text-left text-sm hover:bg-mint-50">#{o.id} · {o.phName}{o.speed === "express" ? " · Express" : ""}{o.pay === "cod" ? ` · cash ${inr(o.total)}` : ""} <span className="t-caption text-muted">· packed {ago(snap.now - (o.stageAt[1] ?? o.at))}</span></button>)}</div>}
       </Box>
-      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
-        {tiles.map(([k, v, warn]) => <div key={k} className={`rounded-xl px-3 py-2 ${warn ? "bg-gold-100 ring-1 ring-gold" : "bg-surface ring-1 ring-line"}`}><dt className="t-caption text-muted">{k}</dt><dd className="text-lg font-bold">{v}</dd></div>)}
-      </dl>
+      <Tiles items={tiles} cols="lg:grid-cols-6" />
       <Box title={`Riders · ${shown.length} of ${rows.length}`} right={<Pills<Period> label="Period" value={period} set={setPeriod} options={[["today", "Today"], ["7", "Last 7 days"], ["30", "Last 30 days"]]} />}
         note={`Now, cash, trips in hand and today's figures refresh every 15 seconds; trips given to pay cover ${label} (every minute). Cash orders stop being offered to a rider holding more than ${inr(snap.riderCashLimit)} until they hand it in. Open a rider for their profile, every trip, money, complaints and concerns.`}>
         <div className="mb-3 space-y-2">

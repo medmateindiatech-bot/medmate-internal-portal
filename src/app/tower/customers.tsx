@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ago, Button, Chip, clock, field, inr } from "./kit";
 import { Box, date, Err, iso, Table, when } from "./ops";
-import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, type Col } from "./grid";
+import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, Tiles, type Col } from "./grid";
 import { peopleAct, usePeople } from "./riderhub";
 
 /**
@@ -84,9 +84,7 @@ export function Customers({ role, openKey }: { role: string; openKey?: string | 
   ];
   return (
     <div className="space-y-4">
-      {d && <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
-        {tiles.map(([k, v, warn]) => <div key={k} className={`rounded-xl px-3 py-2 ${warn ? "bg-gold-100 ring-1 ring-gold" : "bg-surface ring-1 ring-line"}`}><dt className="t-caption text-muted">{k}</dt><dd className="text-lg font-bold">{v}</dd></div>)}
-      </dl>}
+      {d && <Tiles items={tiles} cols="lg:grid-cols-6" />}
       <Box title={`Customers${d ? ` · ${shown.length} of ${d.total}` : ""}`} note="Newest order first; click a heading to sort. Numbers are masked; a shift lead or city manager can reveal one in the profile (logged). Health details are never shown here.">
         <div className="mb-3 space-y-2">
           <FilterBar active={active || !!q} clear={() => { setQ(""); setJoined(""); setLast(""); setCount(""); setArea(""); setPharm(""); setF(NOFLAGS); }}>
@@ -207,9 +205,7 @@ export function SupportChat({ role, me, toCustomer }: { role: string; me: string
   };
   return (
     <div className="space-y-4">
-      {d && <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
-        {tiles.map(([k, v, warn]) => <div key={k} className={`rounded-xl px-3 py-2 ${warn ? "bg-gold-100 ring-1 ring-gold" : "bg-surface ring-1 ring-line"}`}><dt className="t-caption text-muted">{k}</dt><dd className="text-lg font-bold">{v}</dd></div>)}
-      </dl>}
+      {d && <Tiles items={tiles} cols="lg:grid-cols-8" />}
       <div className="grid gap-4 lg:grid-cols-[420px_1fr]">
         <Box title={`Conversations${d ? ` · ${shown.length} of ${items.length}` : ""}`}
           note={d ? `Conversations appear here once the customer app's chat is connected; that part is not built yet. Waiting ${replyMin}+ minutes turns red. Search looks in names, the last 4 digits, order numbers and what was written.` : undefined}>

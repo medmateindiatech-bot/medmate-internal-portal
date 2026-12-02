@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button, Chip, clock, field, inr, post, type Snap } from "./kit";
 import { Box, Err, iso, useOps, when } from "./ops";
-import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, type Col } from "./grid";
+import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, Tiles, type Col } from "./grid";
 
 /**
  * Returns queue (spec item 15, moved here from the /review desk). Problems customers reported on delivered orders:
@@ -87,9 +87,7 @@ export function Returns({ snap, onDone, open }: { snap: Snap; onDone: (m: string
   const S = (k: keyof typeof sel) => (v: string) => setSel({ ...sel, [k]: v });
   return (
     <div className="space-y-4">
-      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-5">
-        {tiles.map(([k, v, warn]) => <div key={k} className={`rounded-xl px-3 py-2 ${warn ? "bg-gold-100 ring-1 ring-gold" : "bg-surface ring-1 ring-line"}`}><dt className="t-caption text-muted">{k}</dt><dd className="text-lg font-bold">{v}</dd></div>)}
-      </dl>
+      <Tiles items={tiles} cols="lg:grid-cols-5" />
       <div className="space-y-2 rounded-2xl border border-line bg-surface p-3">
         <FilterBar active={active} clear={() => { setStatus("all"); setQ(""); setSel({ reason: "", want: "", pharmacy: "", rider: "", refundTo: "" }); setF(NORET); }}>
           <Search value={q} set={setQ} placeholder="Order, customer, last 4 digits, medicine, words" width="w-72" />

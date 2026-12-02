@@ -40,12 +40,35 @@ export const Box = ({ title, note, right, children }: { title: string; note?: st
   </section>
 );
 export const Err = ({ e }: { e: string }) => (e ? <p className="t-caption font-bold text-red" role="alert">{e}</p> : null);
-export const Table = ({ head, rows }: { head: string[]; rows: React.ReactNode[][] }) => (
-  <div className="overflow-x-auto"><table className="w-full text-sm">
-    <thead><tr className="text-left text-ink-2">{head.map((h) => <th key={h} className="whitespace-nowrap border-b border-line px-2 py-1.5 font-semibold">{h}</th>)}</tr></thead>
-    <tbody>{rows.map((r, i) => <tr key={i} className="border-b border-line last:border-0">{r.map((c, j) => <td key={j} className="px-2 py-1.5 align-top">{c}</td>)}</tr>)}</tbody>
-  </table></div>
-);
+/** Plain text of a table cell, for sorting. */
+const cellText = (n: React.ReactNode): string => {
+  if (n === null || n === undefined || typeof n === "boolean") return "";
+  if (typeof n === "string" || typeof n === "number") return String(n);
+  if (Array.isArray(n)) return n.map(cellText).join("");
+  const p = (n as { props?: { children?: React.ReactNode } }).props;
+  return p ? cellText(p.children) : "";
+};
+/** "₹1,240", "12 min", "4★" and "#NM-1" sort as numbers where they are numbers. */
+const cellSort = (t: string): string | number | null => {
+  if (!t || t === "–") return null;
+  const n = t.replace(/[₹,\s]|min|km|★|%/g, "");
+  return /^-?\d+(\.\d+)?$/.test(n) ? Number(n) : t.toLowerCase();
+};
+/** Columns holding a time sort by when the row happened (rows arrive newest first), not by the words. */
+const TIME_COL = /^(when|date|case|low rating|period)$/i;
+/**
+ * A small list with the same look as DataTable: click a heading to sort, "Show more" after 100 rows. No CSV, because
+ * these lists sit inside a person's profile.
+ */
+export const Table = ({ head, rows }: { head: string[]; rows: React.ReactNode[][] }) => {
+  const idx = rows.map((_, i) => i);
+  const cols: Col<number>[] = head.map((h, j) => ({
+    key: `c${j}`, label: h,
+    sort: h ? (TIME_COL.test(h) ? (i: number) => -i : (i: number) => cellSort(cellText(rows[i][j]))) : undefined,
+    render: (i: number) => rows[i][j],
+  }));
+  return <DataTable rows={idx} cols={cols} rowKey={(i) => String(i)} noCsv />;
+};
 function Range({ from, to, set }: { from: string; to: string; set: (f: string, t: string) => void }) {
   return (
     <span className="flex flex-wrap items-center gap-2 text-sm">

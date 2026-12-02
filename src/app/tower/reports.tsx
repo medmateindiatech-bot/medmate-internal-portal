@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { buildReport } from "@/server/tower/reports";
 import { ACTION_NAME, Button, field, inr, RULE_NAME as RULE } from "./kit";
-import { DataTable, Pills, Search, Toggle, textMatch, type Col } from "./grid";
+import { DataTable, Pills, Search, Tiles, Toggle, textMatch, type Col } from "./grid";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = Record<string, any>;
 
@@ -109,9 +109,7 @@ export function Reports({ city }: { city: string }) {
       {err && <p className="t-caption rounded-lg bg-red-bg px-3 py-2 font-semibold text-red">{err}</p>}
       {!r || !t ? !err && <p className="t-caption text-muted">Working it out…</p> : (
         <>
-          <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-6">
-            {TILES.map(([k, key, how, better, hint]) => <div key={k} title={hint} className="rounded-xl border border-line bg-surface px-3 py-2"><dt className="t-caption text-muted">{k}</dt><dd className="t-h3">{show(t[key] as number | null, how)}</dd>{delta(key, how, better)}</div>)}
-          </dl>
+          <Tiles cols="xl:grid-cols-6" items={TILES.map(([k, key, how, better, hint]) => ({ label: k, hint, value: show(t[key] as number | null, how), sub: delta(key, how, better) }))} />
           <section className="rounded-2xl border border-line bg-surface p-4">
             <div className="mb-3 flex flex-wrap items-center gap-2"><h3 className="t-title mr-2">Split by</h3><Pills<Dim> label="Split by" value={dim} set={(v) => { setDim(v); setBq(""); }} options={DIMS.map(([k, l]) => [k, l, (r.breakdowns?.[k] ?? []).length])} /><Search value={bq} set={setBq} placeholder="Find" width="w-40" /></div>
             <DataTable key={dim} rows={rows} cols={bcols} rowKey={(x) => x.key} initialSort={dim === "hour" ? ["key", "asc"] : ["orders", "desc"]} csvName={`report-by-${dim}-${from}-to-${to}`} empty="No orders in this period." />

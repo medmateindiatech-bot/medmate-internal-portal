@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { actionName, ago, Button, Chip, clock, field, FIX, inr, LEVEL, post, promise, RULE_NAME, SPEED, STAGE, type LogLine, type Prob, type Snap, type TowerOrder } from "./kit";
 import { countBy, DataTable, FilterBar, Pills, Search, Sel, Tiles, Toggle, textMatch, type Col } from "./grid";
 import { Err, iso, useOps } from "./ops";
@@ -83,6 +83,26 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
     { key: "fix", label: "Try", csv: (p) => FIX[p.rule], render: (p) => <span className="t-micro text-ink-2">{FIX[p.rule]}</span> },
   ];
   const claim = async (p: Prob) => { const r = await post({ action: "claim", problemId: p.id }); onDone(r.ok ? "Claimed" : r.error ?? "Could not claim"); };
+  // Keyboard triage: j / k move through the open list, Enter opens, c claims. Never while typing or with a panel open.
+  const [cur, setCur] = useState(-1);
+  const keys = useRef({ list, cur, go, claim, can: snap.me.canAct, claims: snap.claims, on: view === "open" });
+  keys.current = { list, cur, go, claim, can: snap.me.canAct, claims: snap.claims, on: view === "open" };
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      const c = keys.current;
+      if (!c.on || e.metaKey || e.ctrlKey || e.altKey || (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) || document.querySelector('[role="dialog"]')) return;
+      const n = c.list.length;
+      if (!n) return;
+      if (e.key === "j") { e.preventDefault(); setCur(Math.min(n - 1, c.cur + 1)); }
+      else if (e.key === "k") { e.preventDefault(); setCur(Math.max(0, c.cur - 1)); }
+      else if (e.key === "Enter" && c.cur >= 0 && c.list[c.cur]) { e.preventDefault(); c.go(c.list[c.cur]); }
+      else if (e.key === "c" && c.cur >= 0 && c.list[c.cur] && c.can && !c.claims[c.list[c.cur].id]) { e.preventDefault(); void c.claim(c.list[c.cur]); }
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, []);
+  useEffect(() => { if (cur >= 0) document.querySelector(`[data-q="${cur}"]`)?.scrollIntoView({ block: "nearest" }); }, [cur]);
   return (
     <div className="space-y-3">
       <Tiles cols="lg:grid-cols-6" items={[
@@ -123,6 +143,7 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
           {[...types].sort((a, b) => b[2] - a[2]).map(([k, t, n]) => <button key={k} type="button" className={`underline-offset-2 hover:underline ${rule === k ? "font-bold text-forest" : ""}`} onClick={() => setRule(rule === k ? "" : k)}>{t} <b>{n}</b></button>)}
         </p>
       )}
+      {view === "open" && list.length > 0 && <p className="t-caption hidden text-muted lg:block">Keys: <kbd className="font-semibold">j</kbd> / <kbd className="font-semibold">k</kbd> move · <kbd className="font-semibold">Enter</kbd> open · <kbd className="font-semibold">c</kbd> claim · <kbd className="font-semibold">?</kbd> all shortcuts</p>}
       {view === "table" ? <DataTable rows={list} cols={tcols} rowKey={(p) => p.id} initialSort={["level", "asc"]} csvName="problems" rowClass={(p) => (p.level === "red" && !snap.claims[p.id] ? "bg-red-bg/40" : "")} empty={active || f !== "all" ? "Nothing matches these filters." : "Nothing needs a person right now."} /> : list.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-line-2 bg-surface px-6 py-14 text-center">
           <p className="t-h3">{active || f !== "all" ? "Nothing matches these filters" : "Nothing needs a person right now"}</p>
@@ -130,14 +151,14 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
         </div>
       ) : (
         <ul className="overflow-hidden rounded-2xl border border-line bg-surface">
-          {list.map((p) => {
+          {list.map((p, n) => {
             const o = byId.get(p.orderId);
             const c = snap.claims[p.id];
             const pr = o ? promise(o, snap.now) : null;
             return (
-              <li key={p.id} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-0 hover:bg-mint-50/50">
+              <li key={p.id} data-q={n} aria-current={n === cur ? "true" : undefined} onMouseDown={() => setCur(n)} className={`flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-3 last:border-0 hover:bg-mint-50/50 sm:flex-nowrap ${n === cur ? "bg-mint-50 shadow-[inset_3px_0_0_var(--color-green)]" : ""}`}>
                 <span className={`size-2.5 shrink-0 rounded-full ${LEVEL[p.level].dot}`} title={LEVEL[p.level].label} />
-                <button type="button" onClick={() => (p.target ? goTab?.(p.target.kind === "store" ? "pharmacies" : "riders") : open(p.orderId))} className="min-w-0 flex-1 text-left">
+                <button type="button" onClick={() => (p.target ? goTab?.(p.target.kind === "store" ? "pharmacies" : "riders") : open(p.orderId))} className="min-w-0 flex-1 basis-[calc(100%-1.5rem)] text-left sm:basis-auto">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="t-title">{p.title}</span>
                     <Chip tone={p.level === "red" ? "red" : p.level === "amber" ? "amber" : "plain"}>{p.code}</Chip>
@@ -152,8 +173,8 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
                   )}
                   <p className="t-caption text-ink-2">Try: {FIX[p.rule]}</p>
                 </button>
-                <span className="t-caption w-20 shrink-0 text-right text-muted" title={`Raised at ${clock(p.since)}`}>{ago(snap.now - p.since)}</span>
-                <div className="flex w-40 shrink-0 justify-end gap-2">
+                <span className="t-caption ml-5 shrink-0 text-muted sm:ml-0 sm:w-20 sm:text-right" title={`Raised at ${clock(p.since)}`}>{ago(snap.now - p.since)}</span>
+                <div className="ml-auto flex shrink-0 justify-end gap-2 sm:ml-0 sm:w-40">
                   {c ? <span className="t-caption self-center text-right font-semibold text-ink-2">{c.by === snap.me.id ? "You" : c.name}{"at" in c && c.at ? <span className="t-micro block font-normal text-muted">{ago(snap.now - c.at)} ago</span> : null}</span>
                     : snap.me.canAct && <Button small tone="secondary" onClick={() => claim(p)}>Claim</Button>}
                   <Button small onClick={() => (p.target ? goTab?.(p.target.kind === "store" ? "pharmacies" : "riders") : open(p.orderId))}>Open</Button>
