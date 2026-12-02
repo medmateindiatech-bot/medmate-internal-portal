@@ -20,9 +20,11 @@ export type Col<T> = {
   className?: string;
 };
 
-export function DataTable<T>({ rows, cols, rowKey, initialSort, empty = "Nothing here.", csvName, rowClass, pageSize = 100, footer }: {
+export function DataTable<T>({ rows, cols, rowKey, initialSort, empty = "Nothing here.", csvName, rowClass, pageSize = 100, footer, noCsv }: {
   rows: T[]; cols: Col<T>[]; rowKey: (r: T) => string; initialSort?: [string, "asc" | "desc"]; empty?: string; csvName?: string;
   rowClass?: (r: T) => string; pageSize?: number; footer?: React.ReactNode;
+  /** Hide "Download CSV" (for registers whose download must go through the server and be logged). */
+  noCsv?: boolean;
 }) {
   const [sort, setSort] = useState<[string, "asc" | "desc"] | null>(initialSort ?? null);
   const [limit, setLimit] = useState(pageSize);
@@ -79,7 +81,7 @@ export function DataTable<T>({ rows, cols, rowKey, initialSort, empty = "Nothing
       <div className="t-caption flex flex-wrap items-center gap-3 border-t border-line px-3 py-2 text-muted">
         <span>{rows.length === 0 ? "0 rows" : `Showing ${Math.min(limit, rows.length)} of ${rows.length}`}</span>
         {rows.length > limit && <button type="button" className="font-semibold text-green-700 underline" onClick={() => setLimit(limit + pageSize)}>Show more</button>}
-        {rows.length > 0 && <button type="button" className="font-semibold text-green-700 underline" onClick={download}>Download CSV</button>}
+        {rows.length > 0 && !noCsv && <button type="button" className="font-semibold text-green-700 underline" onClick={download}>Download CSV</button>}
         {footer && <span className="basis-full">{footer}</span>}
       </div>
     </div>
