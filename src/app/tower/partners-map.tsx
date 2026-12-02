@@ -2,7 +2,9 @@
 
 import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
-import { Button, Chip, field, type Snap } from "./kit";
+import { km } from "@/server/ops-math";
+import { Button, Chip, field, inr, SPEED, type Snap, type TowerOrder } from "./kit";
+import { countBy, DataTable, FilterBar, Pills, Search, Sel, Tiles, Toggle, textMatch, type Col } from "./grid";
 import { bizAct, useBiz } from "./business";
 import { KIND_STYLE, SOFTWARE_LABEL, type MapPartner, type Software } from "./map-kinds";
 import { Box, Err, Table } from "./ops";
@@ -21,7 +23,6 @@ const SOFTWARES: Software[] = ["crm", "erx", "both", "none"];
 // "Uses the Pharmacy CRM" includes partners on both; same for e-prescription.
 const SW_FILTER = [["", "Any software"], ["crm", "Uses Pharmacy CRM"], ["erx", "Uses doctor e-prescription"], ["both", "Uses both"], ["crm_only", "Pharmacy CRM only"], ["erx_only", "e-prescription only"], ["none", "Not using yet"]] as const;
 const swMatch = (f: string, s: Software) => !f || (f === "crm" ? s === "crm" || s === "both" : f === "erx" ? s === "erx" || s === "both" : f === "crm_only" ? s === "crm" : f === "erx_only" ? s === "erx" : s === f);
-const SORTS = [["name", "Name A–Z"], ["area", "Area"], ["kind", "Type"], ["software", "Software"], ["newest", "Newest with us"], ["oldest", "Longest with us"]] as const;
 const EMPTY = { id: "", kind: "clinic", software: "erx", name: "", area: "", address: "", lat: "", lng: "", phone: "", contact: "", specialities: "", beds: "", hours: "", since: "", note: "" };
 type Draft = typeof EMPTY;
 
@@ -32,7 +33,20 @@ export function MapTab({ snap, open }: { snap: Snap; open: (id: string) => void 
   const [status, setStatus] = useState<"" | "active" | "off">("");
   const [q, setQ] = useState("");
   const [sw, setSw] = useState("");
-  const [sort, setSort] = useState<(typeof SORTS)[number][0]>("name");
+  // Live orders on the map.
+  const [stage, setStage] = useState("all");
+  const [oq, setOq] = useState("");
+  const [oph, setOph] = useState("");
+  const [ozone, setOzone] = useState("");
+  const [urgent, setUrgent] = useState(false);
+  const [late, setLate] = useState(false);
+  const [express, setExpress] = useState(false);
+  const [cold, setCold] = useState(false);
+  const [cod, setCod] = useState(false);
+  const [noRider, setNoRider] = useState(false);
+  const [routes, setRoutes] = useState(true);
+  const [riders, setRiders] = useState(true);
+  const [fitKey, setFitKey] = useState(0);
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
   const [form, setForm] = useState<Draft | null>(null);
   const [picking, setPicking] = useState(false);
@@ -46,10 +60,8 @@ export function MapTab({ snap, open }: { snap: Snap; open: (id: string) => void 
   const areas = useMemo(() => [...new Set(all.map(loc))].sort((a, b) => a.localeCompare(b)), [all]);
   const list = useMemo(() => {
     const t = q.trim().toLowerCase();
-    const rows = all.filter((p) => show[p.kind] && (!area || loc(p) === area) && (!status || (status === "off") === off(p)) && swMatch(sw, p.software) && (!t || `${p.name} ${p.area} ${p.detail}`.toLowerCase().includes(t)));
-    const by = { name: (a: MapPartner, b: MapPartner) => a.name.localeCompare(b.name), area: (a: MapPartner, b: MapPartner) => loc(a).localeCompare(loc(b)) || a.area.localeCompare(b.area) || a.name.localeCompare(b.name), kind: (a: MapPartner, b: MapPartner) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.name.localeCompare(b.name), software: (a: MapPartner, b: MapPartner) => SOFTWARES.indexOf(a.software) - SOFTWARES.indexOf(b.software) || a.name.localeCompare(b.name), newest: (a: MapPartner, b: MapPartner) => (b.since ?? "").localeCompare(a.since ?? ""), oldest: (a: MapPartner, b: MapPartner) => (a.since ?? "9999").localeCompare(b.since ?? "9999") };
-    return rows.sort(by[sort]);
-  }, [all, show, area, status, sw, q, sort, snap.closed]); // eslint-disable-line react-hooks/exhaustive-deps
+    return all.filter((p) => show[p.kind] && (!area || loc(p) === area) && (!status || (status === "off") === off(p)) && swMatch(sw, p.software) && (!t || `${p.name} ${p.area} ${p.detail} ${p.address ?? ""} ${p.locality ?? ""} ${p.phone ?? ""}`.toLowerCase().includes(t)));
+  }, [all, show, area, status, sw, q, snap.closed]); // eslint-disable-line react-hooks/exhaustive-deps
   const byArea = useMemo(() => {
     const m = new Map<string, Record<Kind, number>>();
     for (const p of all) { const r = m.get(loc(p)) ?? { pharmacy: 0, hospital: 0, nursing_home: 0, clinic: 0 }; r[p.kind]++; m.set(loc(p), r); }
@@ -58,6 +70,58 @@ export function MapTab({ snap, open }: { snap: Snap; open: (id: string) => void 
   const count = (k: Kind) => all.filter((p) => p.kind === k).length;
   // Software use by category: how many of each are on the Pharmacy CRM, e-prescription, both, or neither.
   const bySoftware = KINDS.map((k) => ({ k, ...(Object.fromEntries(SOFTWARES.map((x) => [x, all.filter((p) => p.kind === k && p.software === x).length])) as Record<Software, number>) }));
+
+  // ---- live orders
+  type L = TowerOrder & { urgentTitle: string | null; problem: string | null; problemRed: boolean; isLate: boolean; minsLeft: number | null; noRider: boolean; dist: number | null; zone: string; area: string; onMap: boolean; locAge: number | null };
+  const zoneOfPh = (id: string) => snap.zones.find((z) => z.pharmacies.includes(id))?.name ?? "No zone";
+  const liveAll: L[] = useMemo(() => snap.orders.filter((o) => o.status !== "cancelled" && o.stage < 3).map((o) => {
+    const red = snap.problems.find((p) => p.orderId === o.id && p.level === "red");
+    const any = red ?? snap.problems.find((p) => p.orderId === o.id && p.level === "amber");
+    const ph = snap.pharmacies.find((x) => x.id === o.phId);
+    const a = o.address;
+    const onMap = !!a && typeof a.lat === "number" && typeof a.lng === "number";
+    return { ...o, urgentTitle: red?.title ?? null, problem: any?.title ?? null, problemRed: !!red, isLate: !!o.deadline && snap.now > o.deadline, minsLeft: o.deadline ? Math.round((o.deadline - snap.now) / 60000) : null,
+      noRider: o.stage === 1 && !o.rider && !o.parcels.some((p) => p.rider), dist: ph && onMap ? Math.round(km(ph, { lat: a!.lat as number, lng: a!.lng as number }) * 10) / 10 : null,
+      zone: zoneOfPh(o.phId), area: a ? [a.line, a.pin].filter(Boolean).join(" ") : "", onMap, locAge: o.riderLoc ? Math.round((snap.now - o.riderLoc.at) / 60000) : null };
+  }), [snap]);
+  const liveBase = liveAll.filter((o) => (!oph || o.phId === oph) && (!ozone || o.zone === ozone) && (!urgent || !!o.urgentTitle) && (!late || o.isLate) && (!express || o.speed === "express") && (!cold || o.coldChain) && (!cod || o.pay === "cod") && (!noRider || o.noRider)
+    && textMatch(oq, o.id, o.name, o.phName, o.rider?.name, o.address?.line, o.address?.pin, o.area, o.urgentTitle));
+  const liveShown = liveBase.filter((o) => stage === "all" || String(o.stage) === stage);
+  const liveActive = stage !== "all" || !!(oq || oph || ozone) || urgent || late || express || cold || cod || noRider;
+  const clearLive = () => { setStage("all"); setOq(""); setOph(""); setOzone(""); setUrgent(false); setLate(false); setExpress(false); setCold(false); setCod(false); setNoRider(false); };
+  const ridersLive = liveAll.filter((o) => o.locAge !== null);
+  const idle = snap.riders.filter((r) => r.onDuty && !r.onTrip);
+  const mins = (m: number) => (Math.abs(m) < 60 ? `${Math.abs(m)} min` : `${Math.floor(Math.abs(m) / 60)} h ${Math.abs(m) % 60} min`);
+  const lcols: Col<L>[] = [
+    { key: "id", label: "Order", sort: (o) => o.id, render: (o) => <button type="button" className="font-semibold text-green-700 underline" onClick={() => open(o.id)}>#{o.id}</button> },
+    { key: "stage", label: "Stage", sort: (o) => o.stage, csv: (o) => ["Placed", "Packing", "Out for delivery"][o.stage], render: (o) => <Chip tone={o.stage === 2 ? "forest" : o.stage === 1 ? "green" : "amber"}>{["Placed", "Packing", "Out for delivery"][o.stage]}</Chip> },
+    { key: "urgent", label: "Problem", sort: (o) => (o.problem ? `${o.problemRed ? 0 : 1}${o.problem}` : null), csv: (o) => o.problem, render: (o) => (o.problem ? <span className={`t-caption font-semibold ${o.problemRed ? "text-red" : "text-gold-ink"}`}>{o.problem}</span> : "") },
+    { key: "left", label: "Promise", sort: (o) => o.minsLeft, csv: (o) => o.minsLeft, render: (o) => (o.minsLeft === null ? <span className="t-caption text-muted">Scheduled</span> : <span className={`t-caption font-semibold ${o.minsLeft < 0 ? "text-red" : o.minsLeft <= 10 ? "text-gold-ink" : ""}`}>{o.minsLeft < 0 ? `${mins(o.minsLeft)} late` : `${mins(o.minsLeft)} left`}</span>) },
+    { key: "speed", label: "Speed", sort: (o) => SPEED[o.speed] ?? o.speed, render: (o) => SPEED[o.speed] ?? o.speed },
+    { key: "ph", label: "Pharmacy", sort: (o) => o.phName, render: (o) => <><p>{o.phName}</p><p className="t-micro text-muted">{o.zone}</p></> },
+    { key: "drop", label: "Drop", sort: (o) => o.area || o.address?.pin || "", render: (o) => <span className="t-caption">{o.address ? `${o.address.line?.slice(0, 40) ?? ""}${o.address.pin ? ` · ${o.address.pin}` : ""}` : "–"}</span> },
+    { key: "km", label: "Km", sort: (o) => o.dist, render: (o) => (o.dist === null ? "–" : o.dist) },
+    { key: "rider", label: "Rider", sort: (o) => o.rider?.name ?? "", render: (o) => (o.rider ? o.rider.name : o.noRider ? <span className="t-caption font-semibold text-gold-ink">No rider yet</span> : "–") },
+    { key: "loc", label: "Rider location", sort: (o) => o.locAge, render: (o) => (o.locAge === null ? (o.stage === 2 ? <span className="t-caption text-red">None</span> : "") : <span className={`t-caption ${o.locAge > 5 ? "text-red" : ""}`}>{o.locAge < 1 ? "Now" : `${mins(o.locAge)} ago`}</span>) },
+    { key: "pay", label: "Pay", sort: (o) => o.pay, render: (o) => <span className="t-caption">{o.pay === "cod" ? `Cash ${inr(o.total)}` : inr(o.total)}{o.coldChain ? " · Cold" : ""}</span> },
+    { key: "map", label: "", render: (o) => (o.onMap ? <Button small tone="ghost" onClick={() => { setShow((s) => ({ ...s, live: true })); setFocus({ id: `order:${o.id}`, n: Date.now() }); }}>Find on map</Button> : <span className="t-caption text-red">No map location</span>) },
+  ];
+  const pcols: Col<MapPartner>[] = [
+    { key: "kind", label: "Type", sort: (p) => KINDS.indexOf(p.kind), csv: (p) => KIND_STYLE[p.kind].label, render: (p) => <span className="inline-flex items-center gap-1.5"><span className="inline-block h-3 w-3 rounded-sm ring-1 ring-line" style={{ background: KIND_STYLE[p.kind].bg }} />{KIND_STYLE[p.kind].label}</span> },
+    { key: "name", label: "Name", sort: (p) => p.name, render: (p) => <button type="button" className="text-left font-semibold text-green-700 underline" onClick={() => setFocus({ id: p.id, n: Date.now() })}>{p.name}</button> },
+    { key: "area", label: "Area", sort: (p) => `${loc(p)} ${p.area}`, csv: (p) => p.area, render: (p) => <><p>{p.area}</p>{loc(p) !== p.area && <p className="t-micro text-muted">{loc(p)}</p>}</> },
+    { key: "sw", label: "MedMate software", sort: (p) => SOFTWARES.indexOf(p.software), csv: (p) => SOFTWARE_LABEL[p.software], render: (p) => <Chip tone={p.software === "both" ? "forest" : p.software === "none" ? "plain" : "green"}>{SOFTWARE_LABEL[p.software]}</Chip> },
+    { key: "detail", label: "Details", sort: (p) => p.detail, render: (p) => <span className="t-caption">{p.detail || "–"}{p.sample && <span className="ml-1"><Chip>Sample</Chip></span>}</span> },
+    { key: "address", label: "Address", sort: (p) => p.address ?? "", render: (p) => <span className="t-caption text-ink-2">{p.address ?? ""}</span> },
+    { key: "since", label: "With us since", sort: (p) => p.since ?? null, render: (p) => p.since ?? "–" },
+    { key: "live", label: "Live orders", sort: (p) => (p.kind === "pharmacy" ? liveAll.filter((o) => o.phId === p.id).length : null), render: (p) => (p.kind === "pharmacy" ? liveAll.filter((o) => o.phId === p.id).length || "–" : "") },
+    { key: "status", label: "Status", sort: (p) => stateOf(p), render: (p) => <Chip tone={off(p) ? "amber" : "green"}>{stateOf(p)}</Chip> },
+    { key: "act", label: "", render: (p) => (p.kind !== "pharmacy" && d?.canEdit ? <span className="flex flex-wrap gap-1">
+      <Button small tone="secondary" onClick={() => edit(p)}>Change</Button>
+      <Button small tone="secondary" onClick={() => setPlace(p.id, p.status === "paused" ? "active" : "paused")}>{p.status === "paused" ? "Make active" : "Pause"}</Button>
+      {(p.sample || d?.isManager) && (sure === p.id ? <Button small tone="danger" onClick={() => setPlace(p.id, "remove")}>Yes, remove</Button> : <Button small tone="secondary" onClick={() => setSure(p.id)}>Remove</Button>)}
+    </span> : "") },
+  ];
 
   const edit = (p?: MapPartner) => {
     setMsg("");
@@ -79,20 +143,48 @@ export function MapTab({ snap, open }: { snap: Snap; open: (id: string) => void 
 
   return (
     <div className="space-y-4">
+      <Tiles cols="lg:grid-cols-5" items={[
+        ["Live orders", liveAll.length], ["Urgent", liveAll.filter((o) => o.urgentTitle).length, liveAll.some((o) => o.urgentTitle)],
+        ["Late", liveAll.filter((o) => o.isLate).length, liveAll.some((o) => o.isLate)], ["Out for delivery", liveAll.filter((o) => o.stage === 2).length],
+        ["Packing, no rider", liveAll.filter((o) => o.noRider).length, liveAll.some((o) => o.noRider)],
+        ["Riders sharing location", ridersLive.filter((o) => (o.locAge ?? 99) <= 5).length], ["Rider location old (5+ min)", ridersLive.filter((o) => (o.locAge ?? 0) > 5).length + liveAll.filter((o) => o.stage === 2 && o.locAge === null).length, ridersLive.some((o) => (o.locAge ?? 0) > 5)],
+        ["Riders on duty, no trip", idle.length], ["Orders with no map location", liveAll.filter((o) => !o.onMap).length, liveAll.some((o) => !o.onMap)],
+        ["Partners paused or closed", all.filter(off).length],
+      ]} />
       <div className="flex flex-wrap items-center gap-2">
         <span className="t-caption text-ink-2">Show:</span>
-        {([["live", `Live orders and riders`], ...KINDS.map((k) => [k, `${KIND_STYLE[k].plural} · ${count(k)}`])] as [Kind | "live", string][]).map(([k, t]) => (
+        {([["live", `Live orders · ${liveShown.length}`], ...KINDS.map((k) => [k, `${KIND_STYLE[k].plural} · ${count(k)}`])] as [Kind | "live", string][]).map(([k, t]) => (
           <button key={k} type="button" aria-pressed={show[k]} onClick={() => toggle(k)} className={`rounded-full px-3 py-1 text-sm font-semibold ring-1 ${show[k] ? "bg-forest text-white ring-forest" : "bg-surface text-ink-2 ring-line"}`}>
             {k !== "live" && <span className="mr-1 inline-block h-2.5 w-2.5 rounded-sm align-middle ring-1 ring-line" style={{ background: KIND_STYLE[k].bg }} />}{t}
           </button>
         ))}
+        <Toggle on={riders} set={setRiders}>Riders</Toggle>
+        <Toggle on={routes} set={setRoutes}>Pharmacy-to-door lines</Toggle>
+        <Button small tone="ghost" onClick={() => setFitKey((n) => n + 1)}>Fit map to what is shown</Button>
       </div>
+      {show.live && (
+        <div className="space-y-2 rounded-2xl border border-line bg-surface p-3">
+          <p className="t-caption font-bold text-ink-2">Live orders on the map</p>
+          <Pills label="Stage" value={stage} set={setStage} options={[["all", "All", liveBase.length], ["0", "Placed", liveBase.filter((o) => o.stage === 0).length], ["1", "Packing", liveBase.filter((o) => o.stage === 1).length], ["2", "Out for delivery", liveBase.filter((o) => o.stage === 2).length]]} />
+          <FilterBar active={liveActive} clear={clearLive}>
+            <Search value={oq} set={setOq} placeholder="Order, customer, rider, address, PIN" width="w-64" />
+            <Sel label="Pharmacy" all="Any pharmacy" value={oph} set={setOph} options={countBy(liveAll, (o) => o.phId, (id) => snap.pharmacies.find((p) => p.id === id)?.name ?? id)} />
+            {snap.zones.length > 1 && <Sel label="Zone" all="Any zone" value={ozone} set={setOzone} options={countBy(liveAll, (o) => o.zone)} />}
+            <Toggle on={urgent} set={setUrgent}>Urgent</Toggle>
+            <Toggle on={late} set={setLate}>Late</Toggle>
+            <Toggle on={noRider} set={setNoRider}>No rider yet</Toggle>
+            <Toggle on={express} set={setExpress}>Express</Toggle>
+            <Toggle on={cold} set={setCold}>Cold chain</Toggle>
+            <Toggle on={cod} set={setCod}>Cash on delivery</Toggle>
+          </FilterBar>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
+        <span className="t-caption font-bold text-ink-2">Partners:</span>
         <select className={`${field} h-8`} value={area} onChange={(e) => setArea(e.target.value)} aria-label="Area"><option value="">All areas</option>{areas.map((a) => <option key={a}>{a}</option>)}</select>
         <select className={`${field} h-8`} value={status} onChange={(e) => setStatus(e.target.value as typeof status)} aria-label="Status"><option value="">Any status</option><option value="active">Active</option><option value="off">Paused or closed today</option></select>
         <select className={`${field} h-8`} value={sw} onChange={(e) => setSw(e.target.value)} aria-label="MedMate software">{SW_FILTER.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
-        <select className={`${field} h-8`} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} aria-label="Sort">{SORTS.map(([k, t]) => <option key={k} value={k}>Sort: {t}</option>)}</select>
-        <input className={`${field} h-8 w-52`} placeholder="Search name, area, speciality" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search partners" />
+        <input className={`${field} h-8 w-60`} placeholder="Search name, area, address, speciality" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search partners" />
         {(area || status || sw || q) && <Button small tone="secondary" onClick={() => { setArea(""); setStatus(""); setSw(""); setQ(""); }}>Clear filters</Button>}
         {d?.canEdit && !form && <Button small onClick={() => edit()}>Add hospital, nursing home or clinic</Button>}
         <Err e={err} />
@@ -126,20 +218,18 @@ export function MapTab({ snap, open }: { snap: Snap; open: (id: string) => void 
       )}
       {!form && msg && <p className="t-caption font-semibold text-green-700" role="status">{msg}</p>}
 
-      <LiveMap snap={snap} open={open} partners={list} showLive={show.live} focus={focus}
+      <LiveMap snap={snap} open={open} partners={list} showLive={show.live} orders={liveShown} routes={routes} riders={riders} fitKey={fitKey} focus={focus}
         onPick={form && picking ? (lat, lng) => setForm((f) => (f ? { ...f, lat: lat.toFixed(6), lng: lng.toFixed(6) } : f)) : null} pick={pick} />
 
+      {show.live && (
+        <Box title={`Live orders · ${liveShown.length}${liveShown.length !== liveAll.length ? ` of ${liveAll.length}` : ""}`} note="The orders drawn on the map. Click an order to open it, or Find on map to zoom to it. Orders without a map location are missing from the map: check the address.">
+          <DataTable rows={liveShown} cols={lcols} rowKey={(o) => o.id} initialSort={["left", "asc"]} csvName="map-live-orders" rowClass={(o) => (o.urgentTitle ? "bg-red-bg/40" : "")} empty={liveAll.length ? "No live order matches these filters." : "No live orders right now."} />
+          {idle.length > 0 && <p className="t-caption mt-2 text-ink-2">On duty with no trip (no location shared until they take one): {idle.map((r) => r.name).join(", ")}</p>}
+        </Box>
+      )}
+
       <Box title={`Partners · ${list.length}${list.length !== all.length ? ` of ${all.length}` : ""}`} note="Click a name to find it on the map. Pharmacies are changed in Pharmacy business and Operations → Pharmacy partners.">
-        {list.length === 0 ? <p className="t-caption text-muted">Nothing matches these filters.</p> : <Table head={["Type", "Name", "Area", "MedMate software", "Details", "With us since", "Status", ""]} rows={list.map((p) => [
-          <span key="k" className="inline-flex items-center gap-1.5"><span className="inline-block h-3 w-3 rounded-sm ring-1 ring-line" style={{ background: KIND_STYLE[p.kind].bg }} />{KIND_STYLE[p.kind].label}</span>,
-          <button key="n" type="button" className="text-left font-semibold text-green-700 underline" onClick={() => setFocus({ id: p.id, n: Date.now() })}>{p.name}</button>,
-          p.area, <Chip key="sw" tone={p.software === "both" ? "forest" : p.software === "none" ? "plain" : "green"}>{SOFTWARE_LABEL[p.software]}</Chip>, <span key="d" className="t-caption">{p.detail || "–"}{p.sample && <span className="ml-1"><Chip>Sample</Chip></span>}</span>, p.since ?? "–",
-          <Chip key="s" tone={off(p) ? "amber" : "green"}>{stateOf(p)}</Chip>,
-          p.kind !== "pharmacy" && d?.canEdit ? <span key="a" className="flex flex-wrap gap-1">
-            <Button small tone="secondary" onClick={() => edit(p)}>Change</Button>
-            <Button small tone="secondary" onClick={() => setPlace(p.id, p.status === "paused" ? "active" : "paused")}>{p.status === "paused" ? "Make active" : "Pause"}</Button>
-            {(p.sample || d?.isManager) && (sure === p.id ? <Button small tone="danger" onClick={() => setPlace(p.id, "remove")}>Yes, remove</Button> : <Button small tone="secondary" onClick={() => setSure(p.id)}>Remove</Button>)}
-          </span> : ""])} />}
+        <DataTable rows={list} cols={pcols} rowKey={(p) => p.id} initialSort={["name", "asc"]} csvName="map-partners" empty="Nothing matches these filters." />
       </Box>
 
       <Box title="MedMate software in use" note="Each partner counted by the MedMate software it uses. Pharmacies on the pharmacy dashboard count as Pharmacy CRM. Click a number to show those partners.">

@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import "leaflet/dist/leaflet.css";
 import type { LayerGroup, Map as LMap } from "leaflet";
-import type { Snap } from "./kit";
+import type { Snap, TowerOrder } from "./kit";
 
 import { KIND_STYLE, SOFTWARE_LABEL, SOFTWARE_SHORT, type MapPartner } from "./map-kinds";
 const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -18,8 +18,13 @@ const STAGE_COLOUR = ["#D9A648", "#2F7D52", "#1B3D29"];
  * their last shared position. Click an order to open it, a partner for its details. While `onPick` is set, a click on
  * the map reports that spot (to place a new hospital or clinic).
  */
-export default function LiveMap({ snap, open, partners, showLive = true, focus, onPick, pick }: {
+export default function LiveMap({ snap, open, partners, showLive = true, orders, routes = true, riders = true, fitKey = 0, focus, onPick, pick }: {
   snap: Snap; open: (id: string) => void; partners?: MapPartner[]; showLive?: boolean;
+  /** The live orders to draw (already filtered); defaults to every live order. */
+  orders?: TowerOrder[]; routes?: boolean; riders?: boolean;
+  /** Change this number to fit the map to what is shown now. */
+  fitKey?: number;
+  /** A partner id, or "order:<id>" for a live order. */
   focus?: { id: string; n: number } | null; onPick?: ((lat: number, lng: number) => void) | null; pick?: { lat: number; lng: number } | null;
 }) {
   const el = useRef<HTMLDivElement>(null);
@@ -65,32 +70,35 @@ export default function LiveMap({ snap, open, partners, showLive = true, focus, 
       pts.push([p.lat, p.lng]);
     }
     if (pick) L.circleMarker([pick.lat, pick.lng], { radius: 9, color: "#2563EB", weight: 3, fillOpacity: 0.3 }).addTo(layer);
-    for (const o of showLive ? snap.orders : []) {
+    for (const o of showLive ? orders ?? snap.orders : []) {
       if (o.status === "cancelled" || o.stage >= 3) continue;
       const urgent = snap.problems.some((p) => p.orderId === o.id && p.level === "red");
       const a = o.address;
       if (a && typeof a.lat === "number" && typeof a.lng === "number") {
         const at = spread(a.lat, a.lng);
-        const m = L.marker(at, { icon: icon(box(STAGE_COLOUR[o.stage] ?? "#1B3D29", "#fff", `#${o.id.slice(-4)}`, urgent ? "#D64545" : "#fff")), title: `#${o.id} · ${["Placed", "Packing", "Out for delivery"][o.stage]}` }).addTo(layer);
+        const m = L.marker(at, { icon: icon(box(STAGE_COLOUR[o.stage] ?? "#1B3D29", "#fff", `#${o.id.slice(-4)}`, urgent ? "#D64545" : "#fff")), zIndexOffset: urgent ? 300 : 200 }).addTo(layer);
+        m.bindTooltip(`<b>#${esc(o.id)}</b> · ${["Placed", "Packing", "Out for delivery"][o.stage]}<br>${esc(o.phName)}${o.rider ? ` · ${esc(o.rider.name)}` : ""}${urgent ? "<br><b>Urgent problem</b>" : ""}<br>Click to open`, { direction: "top", offset: [0, -16] });
         m.on("click", () => openRef.current(o.id));
+        marks.current.set(`order:${o.id}`, m);
         pts.push(at);
         const ph = snap.pharmacies.find((x) => x.id === o.phId);
-        if (ph) L.polyline([[ph.lat, ph.lng], at], { color: STAGE_COLOUR[o.stage] ?? "#1B3D29", weight: 2, opacity: 0.5, dashArray: "4 6" }).addTo(layer);
+        if (ph && routes) L.polyline([[ph.lat, ph.lng], at], { color: STAGE_COLOUR[o.stage] ?? "#1B3D29", weight: 2, opacity: 0.5, dashArray: "4 6" }).addTo(layer);
       }
-      if (o.riderLoc) {
+      if (o.riderLoc && riders) {
         const stale = snap.now - o.riderLoc.at > 5 * 60000;
         const r = L.marker([o.riderLoc.lat, o.riderLoc.lng], { icon: icon(box(stale ? "#9CA3AF" : "#2563EB", "#fff", `🛵 ${o.rider?.name.split(" ")[0] ?? ""}`)), title: `${o.rider?.name ?? "Rider"} · #${o.id}` }).addTo(layer);
         r.on("click", () => openRef.current(o.id));
       }
     }
-    if (!st.current.fitted && pts.length) { map.fitBounds(L.latLngBounds(pts), { padding: [40, 40] }); st.current.fitted = true; }
+    if (!st.current.fitted && pts.length) { map.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 16 }); st.current.fitted = true; }
   };
-  useEffect(draw, [snap, partners, showLive, pick]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(draw, [snap, partners, showLive, orders, routes, riders, pick]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (fitKey) { st.current.fitted = false; draw(); } }, [fitKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const m = focus && marks.current.get(focus.id);
     if (!m || !st.current.map) return;
     st.current.map.setView(m.getLatLng(), Math.max(st.current.map.getZoom(), 15));
-    m.openPopup();
+    if (m.getPopup()) m.openPopup(); else m.openTooltip();
   }, [focus]);
 
   return (
