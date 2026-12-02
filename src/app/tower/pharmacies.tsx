@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { localityOf } from "@/server/ops-math";
 import { ago, Button, Chip, inr, post, type Snap } from "./kit";
-import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, Tiles, type Col } from "./grid";
+import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, Tiles, useUrlState, type Col } from "./grid";
 import { Err, iso, useOps, when } from "./ops";
 
 /**
@@ -16,14 +16,14 @@ type Period = "today" | "7" | "30";
 type Row = Any & { id: string; name: string; area: string };
 
 export function Pharmacies({ snap, onDone }: { snap: Snap; onDone: (m: string) => void }) {
-  const [period, setPeriod] = useState<Period>("today");
+  const [period, setPeriod] = useUrlState<Period>("period", "today");
   const days = period === "today" ? 0 : Number(period) - 1;
   const { d, err, reload } = useOps(`view=pharmacy_board&from=${iso(snap.now - days * 864e5)}&to=${iso(snap.now)}`);
-  const [q, setQ] = useState("");
-  const [area, setArea] = useState("");
-  const [status, setStatus] = useState("");
-  const [plan, setPlan] = useState("");
-  const [need, setNeed] = useState({ waiting: false, problems: false, papers: false, stock: false, declined: false, promoted: false, dashboard: false });
+  const [q, setQ] = useUrlState("q", "");
+  const [area, setArea] = useUrlState("area", "");
+  const [status, setStatus] = useUrlState("status", "");
+  const [plan, setPlan] = useUrlState("plan", "");
+  const [need, setNeed] = useUrlState("need", { waiting: false, problems: false, papers: false, stock: false, declined: false, promoted: false, dashboard: false });
 
   const rows: Row[] = useMemo(() => {
     const extra = new Map<string, Any>(((d?.items ?? []) as Any[]).map((x) => [x.id, x]));

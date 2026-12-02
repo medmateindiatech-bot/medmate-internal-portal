@@ -4,11 +4,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/ui";
 import { LEVEL, RULE_NAME, STAGE, type Snap } from "./kit";
 import { textMatch } from "./grid";
+import type { View } from "./saved-views";
 
 /**
- * The tower's frame: grouped side navigation, the command palette (⌘K), keyboard shortcuts and the help sheet.
+ * The tower's frame: the section list (grouped for search), the command palette (⌘K), keyboard shortcuts and the help sheet.
  * Patterns follow ops consoles staff already know (dispatch dashboards, incident tools, issue trackers):
- * sections grouped by job, counts on the sections that need a person, one search box that jumps anywhere or opens
+ * counts on the sections that need a person, one search box that jumps anywhere or opens
  * any live order, and single-key shortcuts that never fire while typing.
  */
 export const NAV = [
@@ -20,6 +21,8 @@ export const NAV = [
 ] as const;
 export type Tab = (typeof NAV)[number]["items"][number][0];
 export const TAB_LIST = NAV.flatMap((g) => g.items.map(([k, label, icon, key]) => ({ k: k as Tab, label: label as string, icon: icon as string, key: key as string, group: g.title as string })));
+/** The order of the tab row across the top (as the tower has always had it). */
+export const TOP_ORDER: Tab[] = ["queue", "board", "map", "pharmacies", "business", "riders", "customers", "chat", "cases", "returns", "ops", "reports", "compliance", "handover", "activity", "settings"];
 export const tabLabel = (t: Tab) => TAB_LIST.find((x) => x.k === t)?.label ?? "";
 
 /** Icons the shared set doesn't have. */
@@ -54,62 +57,15 @@ export function navCounts(snap: Snap | null): Partial<Record<Tab, { n: number; t
   return out;
 }
 
-const Count = ({ c, rail }: { c?: { n: number; tone: "red" | "gold" | "plain" }; rail?: boolean }) => !c ? null : (
-  <span className={`${rail ? "absolute -right-1 -top-1 min-w-4 px-1 text-[10px]" : "ml-auto min-w-6 px-1.5 text-[11px]"} rounded-full text-center font-bold leading-[18px] tabular-nums ${c.tone === "red" ? "bg-[#c2392d] text-white" : c.tone === "gold" ? "bg-gold text-[#1b3d29]" : "bg-white/15 text-white"}`}>{c.n}</span>
-);
-
-/** Side navigation. Wide: icon, name and count. Rail: icons only, names on hover. */
-export function SideNav({ tab, go, counts, rail, setRail, mobile, close }: {
-  tab: Tab; go: (t: Tab) => void; counts: ReturnType<typeof navCounts>; rail: boolean; setRail: (v: boolean) => void; mobile?: boolean; close?: () => void;
-}) {
-  const narrow = rail && !mobile;
-  return (
-    <nav aria-label="Control tower sections" className={`brand-zone flex h-full flex-col text-white ${narrow ? "w-16" : "w-60"}`}>
-      <div className={`flex h-14 shrink-0 items-center gap-2 border-b border-white/10 ${narrow ? "justify-center" : "px-4"}`}>
-        {narrow ? <span className="text-lg font-bold text-gold">M</span> : <><span className="text-[19px] font-bold tracking-[-0.035em]">Med<span className="text-gold">Mate</span></span><span className="t-eyebrow mt-0.5 text-gold">Tower</span></>}
-        {mobile && <button type="button" onClick={close} className="ml-auto rounded-lg p-1.5 hover:bg-white/10" aria-label="Close menu"><Icon name="x" size={18} /></button>}
-      </div>
-      <div className="flex-1 overflow-y-auto py-2">
-        {NAV.map((g) => (
-          <div key={g.title} className="mb-2">
-            {!narrow && <p className="t-eyebrow px-4 pb-1 pt-2 text-[10px] text-white/50">{g.title}</p>}
-            {narrow && <div className="mx-4 my-2 border-t border-white/10" />}
-            <ul className={narrow ? "space-y-1 px-2" : "space-y-0.5 px-2"}>
-              {g.items.map(([k, label, icon, key]) => {
-                const on = tab === k;
-                return (
-                  <li key={k}>
-                    <button type="button" onClick={() => { go(k); close?.(); }} aria-current={on ? "page" : undefined} title={narrow ? `${label} (g then ${key})` : `g then ${key}`}
-                      className={`group relative flex w-full items-center rounded-lg text-left text-[13.5px] font-semibold transition-colors ${narrow ? "h-10 justify-center" : "h-9 gap-2.5 px-2.5"} ${on ? "bg-white text-[#1b3d29] shadow-sh1" : "text-white/80 hover:bg-white/10 hover:text-white"}`}>
-                      {on && !narrow && <span aria-hidden className="absolute -left-2 top-1.5 h-6 w-1 rounded-r bg-gold" />}
-                      <TIcon name={icon} size={18} className={on ? "text-[#256b46]" : ""} />
-                      {!narrow && <span className="truncate">{label}</span>}
-                      {on && counts[k] && !narrow ? <span className={`ml-auto min-w-6 rounded-full px-1.5 text-center text-[11px] font-bold leading-[18px] ${counts[k]!.tone === "red" ? "bg-[#c2392d] text-white" : counts[k]!.tone === "gold" ? "bg-gold text-[#1b3d29]" : "bg-[#e9f6ee] text-[#1b3d29]"}`}>{counts[k]!.n}</span> : <Count c={counts[k]} rail={narrow} />}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        ))}
-      </div>
-      {!mobile && (
-        <button type="button" onClick={() => setRail(!rail)} className={`flex h-11 shrink-0 items-center gap-2 border-t border-white/10 text-[13px] font-semibold text-white/70 hover:text-white ${narrow ? "justify-center" : "px-4"}`} aria-label={rail ? "Show section names" : "Hide section names"} title="[ to toggle">
-          <TIcon name={rail ? "expand" : "collapse"} size={18} />{!narrow && "Collapse"}
-        </button>
-      )}
-    </nav>
-  );
-}
-
 type Item = { id: string; group: string; label: string; hint?: string; icon: string; dot?: string; keys?: string; run: () => void };
 
 /**
  * ⌘K: one box to go anywhere. Type a section name, an order number, a customer's or pharmacy's name, a rider or an
  * area; or a command (sound, theme, print, sign out). Arrow keys move, Enter opens, Esc closes.
  */
-export function Palette({ open, close, snap, go, openOrder, actions }: {
+export function Palette({ open, close, snap, go, openOrder, actions, views, tab, applyView }: {
   open: boolean; close: () => void; snap: Snap | null; go: (t: Tab) => void; openOrder: (id: string) => void;
+  views: View[]; tab: Tab; applyView: (v: View) => void;
   actions: { id: string; label: string; icon: string; hint?: string; keys?: string; run: () => void }[];
 }) {
   const [q, setQ] = useState("");
@@ -126,6 +82,10 @@ export function Palette({ open, close, snap, go, openOrder, actions }: {
       const next = [...snap.problems].filter((p) => p.level === "red" && p.orderId && !snap.claims[p.id]).sort((a, b) => a.since - b.since)[0];
       if (next) out.push({ id: `next:${next.id}`, group: "Next up", label: `${RULE_NAME[next.rule] ?? next.title} · #${next.orderId}`, hint: "Oldest urgent problem nobody has taken", icon: "alert", dot: LEVEL.red.dot, run: () => openOrder(next.orderId) });
     }
+    // Saved views: this section's when the box is empty, any that match when typing.
+    for (const v of views.filter((v) => (s ? textMatch(s, v.name, tabLabel(v.tab), v.shared ? "team" : "") : v.tab === tab)).slice(0, 8)) {
+      out.push({ id: `v:${v.id}`, group: "Saved views", label: v.name, hint: `${tabLabel(v.tab)}${v.shared ? ` · team view by ${v.byName}` : " · yours"}`, icon: "star", run: () => applyView(v) });
+    }
     for (const t of TAB_LIST) if (!s || textMatch(s, t.label, t.group)) out.push({ id: `tab:${t.k}`, group: "Go to", label: t.label, hint: t.group, icon: t.icon, keys: `g ${t.key}`, run: () => go(t.k) });
     if (s && snap) {
       const worst = (id: string) => { const ps = snap.problems.filter((p) => p.orderId === id); return ps.some((p) => p.level === "red") ? "red" : ps.some((p) => p.level === "amber") ? "amber" : null; };
@@ -141,7 +101,7 @@ export function Palette({ open, close, snap, go, openOrder, actions }: {
     }
     for (const a of actions) if (!s || textMatch(s, a.label, a.hint)) out.push({ ...a, id: `a:${a.id}`, group: "Commands" });
     return out;
-  }, [q, snap, go, openOrder, actions]);
+  }, [q, snap, go, openOrder, actions, views, tab, applyView]);
 
   useEffect(() => { setI(0); }, [q]);
   useEffect(() => { list.current?.querySelector(`[data-i="${i}"]`)?.scrollIntoView({ block: "nearest" }); }, [i]);
@@ -196,7 +156,7 @@ export function Shortcuts({ open, close }: { open: boolean; close: () => void })
     window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
   }, [open, close]);
   if (!open) return null;
-  const general: [string, string][] = [["⌘ K  or  /", "Search and commands"], ["?", "This sheet"], ["[", "Collapse or expand the side menu"], ["Esc", "Close the order panel or a dialog"], ["g  then  a letter", "Go to a section (right)"], ["j  /  k", "Problems: next / previous"], ["Enter", "Problems: open the chosen one"], ["c", "Problems: claim the chosen one"]];
+  const general: [string, string][] = [["⌘ K  or  /", "Search and commands"], ["?", "This sheet"], ["Esc", "Close the order panel or a dialog"], ["g  then  a letter", "Go to a section (right)"], ["j  /  k", "Problems: next / previous"], ["Enter", "Problems: open the chosen one"], ["c", "Problems: claim the chosen one"]];
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-ink/40 px-4" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
       <div role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-surface p-5 shadow-sh3 ring-1 ring-line">
@@ -216,8 +176,8 @@ const typing = (t: EventTarget | null) => {
   return !!el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
 };
 
-/** Global keys: ⌘K or / opens search, ? the sheet, [ the rail, g then a letter jumps to a section. */
-export function useShortcuts(h: { palette: () => void; help: () => void; rail: () => void; go: (t: Tab) => void; blocked: boolean }) {
+/** Global keys: ⌘K or / opens search, ? the sheet, g then a letter jumps to a section. */
+export function useShortcuts(h: { palette: () => void; help: () => void; go: (t: Tab) => void; blocked: boolean }) {
   const ref = useRef(h); ref.current = h;
   useEffect(() => {
     let g = 0;
@@ -233,7 +193,6 @@ export function useShortcuts(h: { palette: () => void; help: () => void; rail: (
       }
       if (e.key === "/") { e.preventDefault(); c.palette(); }
       else if (e.key === "?") { e.preventDefault(); c.help(); }
-      else if (e.key === "[") { e.preventDefault(); c.rail(); }
       else if (e.key === "g") g = Date.now();
     };
     window.addEventListener("keydown", k);

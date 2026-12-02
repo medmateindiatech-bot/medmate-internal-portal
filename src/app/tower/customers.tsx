@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ago, Button, Chip, clock, field, inr } from "./kit";
 import { Box, date, Err, iso, Table, when } from "./ops";
-import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, Tiles, type Col } from "./grid";
+import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, Tiles, useUrlState, type Col } from "./grid";
 import { peopleAct, usePeople } from "./riderhub";
 
 /**
@@ -15,18 +15,18 @@ type Any = Record<string, any>; // eslint-disable-line @typescript-eslint/no-exp
 const DAY = 864e5;
 const NOFLAGS = { live: false, open: false, overdue: false, toPay: false, wallet: false, cod: false, low: false, returns: false, chat: false, rx: false, noName: false };
 export function Customers({ role, openKey }: { role: string; openKey?: string | null }) {
-  const [q, setQ] = useState("");
-  const [term, setTerm] = useState("");
+  const [q, setQ] = useUrlState("q", "");
+  const [term, setTerm] = useState(q);
   useEffect(() => { const t = setTimeout(() => setTerm(q), 300); return () => clearTimeout(t); }, [q]);
   const { d, err } = usePeople(`view=customers&q=${encodeURIComponent(term)}`, 60000);
   const [open, setOpen] = useState<string | null>(openKey ?? null);
   useEffect(() => { if (openKey) setOpen(openKey); }, [openKey]);
-  const [joined, setJoined] = useState("");
-  const [last, setLast] = useState("");
-  const [count, setCount] = useState("");
-  const [area, setArea] = useState("");
-  const [pharm, setPharm] = useState("");
-  const [f, setF] = useState(NOFLAGS);
+  const [joined, setJoined] = useUrlState("joined", "");
+  const [last, setLast] = useUrlState("last", "");
+  const [count, setCount] = useUrlState("count", "");
+  const [area, setArea] = useUrlState("area", "");
+  const [pharm, setPharm] = useUrlState("pharm", "");
+  const [f, setF] = useUrlState("f", NOFLAGS);
   const now = Date.now();
   const rows: Any[] = d?.items ?? [];
   const test: Record<keyof typeof NOFLAGS, (c: Any) => boolean> = {
@@ -156,12 +156,12 @@ export function SupportChat({ role, me, toCustomer }: { role: string; me: string
   const [open, setOpen] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 15000); return () => clearInterval(t); }, []);
-  const [status, setStatus] = useState<ChatStatus>("all");
-  const [q, setQ] = useState("");
-  const [who, setWho] = useState("");
-  const [period, setPeriod] = useState("");
-  const [sort, setSort] = useState("urgent");
-  const [f, setF] = useState(NOCHAT);
+  const [status, setStatus] = useUrlState<ChatStatus>("status", "all");
+  const [q, setQ] = useUrlState("q", "");
+  const [who, setWho] = useUrlState("who", "");
+  const [period, setPeriod] = useUrlState("period", "");
+  const [sort, setSort] = useUrlState("sort", "urgent");
+  const [f, setF] = useUrlState("f", NOCHAT);
   const items: Any[] = d?.items ?? [];
   const replyMin: number = d?.replyMin ?? 5;
   const waitMin = (t: Any) => (t.waitingSince ? Math.round((now - t.waitingSince) / 60000) : null);

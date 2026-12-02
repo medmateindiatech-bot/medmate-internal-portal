@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button, Chip, clock, field, inr } from "./kit";
 import { Box, Err, iso, opsAct, useOps } from "./ops";
-import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, Tiles, type Col } from "./grid";
+import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, Tiles, useUrlState, type Col } from "./grid";
 
 /**
  * Customer support cases (Tier 2): complaints from calls, WhatsApp, email and low ratings, each with a deadline,
@@ -24,15 +24,15 @@ const RES: Record<string, string> = { refund: "Refund", credit: "MedMate Money",
 const dur = (m: number) => (m < 1 ? "under 1 min" : m < 60 ? `${m} min` : m < 48 * 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.round(m / 1440)} days`);
 
 export function Cases({ role, me }: { role: string; me: string }) {
-  const [period, setPeriod] = useState("30");
+  const [period, setPeriod] = useUrlState("period", "30");
   const [now, setNow] = useState(() => Date.now());
   const { d, err, reload } = useOps(`view=cases&from=${iso(now - Number(period) * 864e5)}&to=${iso(now)}`);
   const [openId, setOpenId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const [status, setStatus] = useState<CaseStatus>("open");
-  const [q, setQ] = useState("");
-  const [sel, setSel] = useState({ kind: "", source: "", owner: "", pharmacy: "", rider: "", res: "" });
-  const [f, setF] = useState(NOCASE);
+  const [status, setStatus] = useUrlState<CaseStatus>("status", "open");
+  const [q, setQ] = useUrlState("q", "");
+  const [sel, setSel] = useUrlState("sel", { kind: "", source: "", owner: "", pharmacy: "", rider: "", res: "" });
+  const [f, setF] = useUrlState("f", NOCASE);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
   useEffect(() => { const t = setInterval(reload, 30000); return () => clearInterval(t); }, [reload]);
   const can = role !== "support";

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Settings } from "@/server/tower/settings";
 import { flatten, getPath, PLAN_FIELDS, SECTIONS, setPath, settingsChanges, type Change, type FieldDef, type Names } from "@/lib/tower-settings-fields";
 import { Button, Chip, field } from "./kit";
-import { countBy, DataTable, FilterBar, Pills, Search, Sel, Tiles, Toggle, textMatch, type Col } from "./grid";
+import { countBy, DataTable, FilterBar, Pills, Search, Sel, Tiles, Toggle, textMatch, useUrlState, type Col } from "./grid";
 import { Err, iso } from "./ops";
 
 type Staff = { id: string; name: string; role: string; roleName: string };
@@ -31,10 +31,10 @@ export function SettingsView({ onDone }: { onDone: (msg: string) => void }) {
   const [s, setS] = useState<Settings | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState("settings");
-  const [q, setQ] = useState("");
-  const [sec, setSec] = useState("");
-  const [onlyDiff, setOnlyDiff] = useState(false);
+  const [mode, setMode] = useUrlState("mode", "settings");
+  const [q, setQ] = useUrlState("q", "");
+  const [sec, setSec] = useUrlState("sec", "");
+  const [onlyDiff, setOnlyDiff] = useUrlState("onlyDiff", false);
   const [onlyUnsaved, setOnlyUnsaved] = useState(false);
   const [note, setNote] = useState("");
   const [review, setReview] = useState(false);
@@ -285,14 +285,14 @@ export function SettingsView({ onDone }: { onDone: (msg: string) => void }) {
 type Row = Change & { vkey: string; at: number; name: string; role: string; note?: string };
 function History({ onLoad, bump }: { onLoad: ((v: Version) => void) | null; bump: number }) {
   const now = Date.now();
-  const [period, setPeriod] = useState("90");
-  const [custom, setCustom] = useState({ from: iso(now - 89 * 864e5), to: iso(now) });
+  const [period, setPeriod] = useUrlState("h_period", "90");
+  const [custom, setCustom] = useUrlState("h_dates", { from: iso(now - 89 * 864e5), to: iso(now) });
   const [from, to] = period === "custom" ? [custom.from, custom.to] : [iso(now - (Number(period) - 1) * 864e5), iso(now)];
   const { d, err } = useHistory(from, to, bump);
-  const [q, setQ] = useState("");
-  const [who, setWho] = useState("");
-  const [area, setArea] = useState("");
-  const [as, setAs] = useState("saves");
+  const [q, setQ] = useUrlState("h_q", "");
+  const [who, setWho] = useUrlState("h_who", "");
+  const [area, setArea] = useUrlState("h_area", "");
+  const [as, setAs] = useUrlState("h_as", "saves");
   const items = d ?? [];
   const rows: Row[] = items.flatMap((v) => v.changes.map((c) => ({ ...c, vkey: v.key, at: v.at, name: v.name, role: v.role, note: v.note })));
   const rowOk = (r: Row) => (!who || r.name === who) && (!area || r.section === area) && textMatch(q, r.label, r.from, r.to, r.name, r.note, r.section);

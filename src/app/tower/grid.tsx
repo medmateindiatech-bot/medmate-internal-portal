@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { field } from "./kit";
 
 /**
@@ -9,6 +9,45 @@ import { field } from "./kit";
  * - Pills: one choice from a few, each with its count. Sel: a dropdown filter. Search: a text box.
  * - textMatch: does a row match a search (every word must appear somewhere).
  */
+/** Address parameters the shell owns; a screen's filters never use these names. */
+const RESERVED = new Set(["tab", "order"]);
+/** Fired whenever a screen's filters change the address, so the saved-views bar can tell what is on screen. */
+export const URL_EVENT = "tower-url";
+const enc = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
+function readParam<T>(name: string, init: T): T {
+  if (!name || typeof window === "undefined") return init;
+  const raw = new URLSearchParams(window.location.search).get(name);
+  if (raw === null) return init;
+  if (typeof init === "string") return raw as T;
+  try {
+    const v = JSON.parse(raw);
+    // An object filter keeps every key it starts with, so an old link with fewer keys still works.
+    if (init && typeof init === "object" && !Array.isArray(init) && v && typeof v === "object") return { ...init, ...v };
+    return typeof v === typeof init ? v : init;
+  } catch { return init; }
+}
+function writeParam(name: string, v: unknown, init: unknown, remove = false) {
+  const u = new URL(window.location.href);
+  if (remove || enc(v) === enc(init)) u.searchParams.delete(name); else u.searchParams.set(name, enc(v));
+  if (u.href === window.location.href) return;
+  window.history.replaceState(window.history.state, "", u);
+  window.dispatchEvent(new Event(URL_EVENT));
+}
+
+/**
+ * useState that also lives in the address bar (?zone=z1&late=true), so a filtered screen can be shared as a link,
+ * saved as a view and restored with Back. Only values that differ from the starting value are written. Pass "" as
+ * the name to keep a value out of the address.
+ */
+export function useUrlState<T>(name: string, init: T): [T, Dispatch<SetStateAction<T>>] {
+  if (RESERVED.has(name)) throw new Error(`"${name}" is reserved`);
+  const [v, setV] = useState<T>(() => readParam(name, init));
+  const start = useRef(init);
+  useEffect(() => { if (name) writeParam(name, v, start.current); }, [name, v]);
+  useEffect(() => () => { if (name) writeParam(name, null, start.current, true); }, [name]);
+  return [v, setV];
+}
+
 export type Col<T> = {
   key: string;
   label: string;

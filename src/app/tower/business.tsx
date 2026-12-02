@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button, Chip, field, inr } from "./kit";
 import { Box, date, Err, iso, Stock, when } from "./ops";
-import { countBy, DataTable, FilterBar, Pills, Search, Sel, Tiles, Toggle, textMatch, type Col } from "./grid";
+import { countBy, DataTable, FilterBar, Pills, Search, Sel, Tiles, Toggle, textMatch, useUrlState, type Col } from "./grid";
 
 /**
  * Pharmacy business (tower): each pharmacy's month at a glance, stock, offers, paid promotions, plans and bills, and
@@ -32,7 +32,7 @@ const L = ({ label, children, wide }: { label: string; children: React.ReactNode
 const PhSelect = ({ list, value, set }: { list: Any[]; value: string; set: (v: string) => void }) => <select className={field} value={value} onChange={(e) => set(e.target.value)}><option value="">Choose a pharmacy…</option>{list.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.area}</option>)}</select>;
 
 export function Business({ role }: { role: string }) {
-  const [sub, setSub] = useState<Sub>("overview");
+  const [sub, setSub] = useUrlState<Sub>("sub", "overview");
   return (
     <div className="space-y-4">
       <nav className="flex flex-wrap gap-1.5">{SUBS.map(([k, t]) => <button key={k} type="button" onClick={() => setSub(k)} className={`rounded-full px-3 py-1.5 text-sm font-semibold ${sub === k ? "bg-forest text-white" : "bg-surface text-ink-2 ring-1 ring-line"}`}>{t}</button>)}</nav>
@@ -55,13 +55,13 @@ function Delta({ now, was, money }: { now: number; was?: number | null; money?: 
   return <span className={`t-micro block ${dlt > 0 ? "text-green-700" : "text-red"}`}>{dlt > 0 ? "▲" : "▼"} {money ? inr(Math.abs(dlt)) : Math.abs(dlt)} vs last month</span>;
 }
 function Overview() {
-  const [month, setMonth] = useState(iso(Date.now()).slice(0, 7));
-  const [compare, setCompare] = useState(true);
+  const [month, setMonth] = useUrlState("month", iso(Date.now()).slice(0, 7));
+  const [compare, setCompare] = useUrlState("compare", true);
   const { d, err } = useBiz(`view=overview&month=${month}${compare ? "&compare=1" : ""}`);
-  const [show, setShow] = useState("all");
-  const [q, setQ] = useState("");
-  const [plan, setPlan] = useState("");
-  const [area, setArea] = useState("");
+  const [show, setShow] = useUrlState("show", "all");
+  const [q, setQ] = useUrlState("q", "");
+  const [plan, setPlan] = useUrlState("plan", "");
+  const [area, setArea] = useUrlState("area", "");
   if (!d) return <Err e={err} />;
   const cards: Any[] = d.cards;
   const prev: Record<string, Any> | null = d.prev;
@@ -123,11 +123,11 @@ function Offers({ role }: { role: string }) {
   const { d, err, reload } = useBiz(`view=offers&q=${encodeURIComponent(q)}`);
   const [f, setF] = useState<Any>({ ph: "", kind: "pct", pct: "5", productId: "", productName: "", off: "", from: iso(Date.now()), to: iso(Date.now() + 30 * 864e5), fundedBy: "pharmacy", note: "" });
   const [msg, setMsg] = useState("");
-  const [status, setStatus] = useState("current");
-  const [s, setS] = useState("");
-  const [ph, setPh] = useState("");
-  const [kind, setKind] = useState("");
-  const [payer, setPayer] = useState("");
+  const [status, setStatus] = useUrlState("status", "current");
+  const [s, setS] = useUrlState("s", "");
+  const [ph, setPh] = useUrlState("ph", "");
+  const [kind, setKind] = useUrlState("kind", "");
+  const [payer, setPayer] = useUrlState("payer", "");
   const can = role !== "support";
   if (!d) return <Err e={err} />;
   const stOf = (o: Any) => (o.live ? "running" : o.ended || o.to < d.today ? "ended" : "upcoming");
@@ -186,9 +186,9 @@ function Promos({ role }: { role: string }) {
   const { d, err, reload } = useBiz("view=promos");
   const [f, setF] = useState<Any>({ ph: "", name: "Top of the list", cpo: "", dailyBudget: "", from: iso(Date.now()), to: iso(Date.now() + 30 * 864e5) });
   const [msg, setMsg] = useState("");
-  const [status, setStatus] = useState("current");
-  const [q, setQ] = useState("");
-  const [ph, setPh] = useState("");
+  const [status, setStatus] = useUrlState("status", "current");
+  const [q, setQ] = useUrlState("q", "");
+  const [ph, setPh] = useUrlState("ph", "");
   const can = role === "manager" || role === "lead";
   if (!d) return <Err e={err} />;
   const today = iso(Date.now());
@@ -258,12 +258,12 @@ function Plans({ role }: { role: string }) {
   const { d, err, reload } = useBiz("view=plans");
   const [msg, setMsg] = useState("");
   const [ref, setRef] = useState<Record<string, string>>({});
-  const [q, setQ] = useState("");
-  const [plan, setPlan] = useState("");
-  const [sst, setSst] = useState("all");
-  const [bst, setBst] = useState("open");
-  const [bm, setBm] = useState("");
-  const [bq, setBq] = useState("");
+  const [q, setQ] = useUrlState("q", "");
+  const [plan, setPlan] = useUrlState("plan", "");
+  const [sst, setSst] = useUrlState("sst", "all");
+  const [bst, setBst] = useUrlState("bst", "open");
+  const [bm, setBm] = useUrlState("bm", "");
+  const [bq, setBq] = useUrlState("bq", "");
   const mgr = role === "manager";
   if (!d) return <Err e={err} />;
   const today = iso(Date.now());
@@ -331,17 +331,17 @@ function Plans({ role }: { role: string }) {
 // ------------------------------------------------------------------ sales and onboarding
 function Leads({ role }: { role: string }) {
   const { d, err, reload } = useBiz("view=leads");
-  const [stage, setStage] = useState("open");
+  const [stage, setStage] = useUrlState("stage", "open");
   const [open, setOpen] = useState<string | null>(null);
   const [add, setAdd] = useState<Any | null>(null);
   const [msg, setMsg] = useState("");
-  const [q, setQ] = useState("");
-  const [owner, setOwner] = useState("");
-  const [source, setSource] = useState("");
-  const [area, setArea] = useState("");
-  const [noOwner, setNoOwner] = useState(false);
-  const [docsMissing, setDocsMissing] = useState(false);
-  const [quiet, setQuiet] = useState(false);
+  const [q, setQ] = useUrlState("q", "");
+  const [owner, setOwner] = useUrlState("owner", "");
+  const [source, setSource] = useUrlState("source", "");
+  const [area, setArea] = useUrlState("area", "");
+  const [noOwner, setNoOwner] = useUrlState("noOwner", false);
+  const [docsMissing, setDocsMissing] = useUrlState("docsMissing", false);
+  const [quiet, setQuiet] = useUrlState("quiet", false);
   const can = role !== "support";
   if (!d) return <Err e={err} />;
   const today = iso(Date.now());

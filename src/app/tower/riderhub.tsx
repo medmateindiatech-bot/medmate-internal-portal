@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ago, Button, Chip, clock, field, inr, post, type Snap } from "./kit";
 import { Alerts, Box, date, Err, iso, Table, useRange, when } from "./ops";
-import { DataTable, FilterBar, Pills, Search, Toggle, textMatch, Tiles, type Col } from "./grid";
+import { DataTable, FilterBar, Pills, Search, Toggle, textMatch, Tiles, useUrlState, type Col } from "./grid";
 
 /**
  * Riders tab (tower): live duty, cash held and hand-ins, orders waiting for a rider; who is delivering, going to a pickup, free, off duty or suspended right now; and for each rider a
@@ -35,12 +35,12 @@ type Row = Any & { lv?: Snap["riders"][number]; phone?: string; perf?: Any };
 export function RiderHub({ role, live }: { role: string; live: Live }) {
   const { d, err, reload } = usePeople("view=riders", 15000);
   const { snap } = live;
-  const [period, setPeriod] = useState<Period>("today");
+  const [period, setPeriod] = useUrlState<Period>("period", "today");
   const days = period === "today" ? 0 : Number(period) - 1;
   const perf = usePeople(`view=rider_perf&from=${iso(snap.now - days * 864e5)}&to=${iso(snap.now)}`, 60000);
-  const [filter, setFilter] = useState("all");
-  const [q, setQ] = useState("");
-  const [f, setF] = useState({ sos: false, over: false, cash: false, papers: false, lost: false, concerns: false, low: false, noApp: false, idle: false, noVehicle: false });
+  const [filter, setFilter] = useUrlState("filter", "all");
+  const [q, setQ] = useUrlState("q", "");
+  const [f, setF] = useUrlState("f", { sos: false, over: false, cash: false, papers: false, lost: false, concerns: false, low: false, noApp: false, idle: false, noVehicle: false });
   const [open, setOpen] = useState<string | null>(null);
   const [dep, setDep] = useState<Record<string, string>>({});
   const waiting = snap.orders.filter((o) => o.status !== "cancelled" && o.stage === 1 && !o.rider && !o.parcels.some((g) => g.rider));
@@ -147,7 +147,7 @@ export function RiderHub({ role, live }: { role: string; live: Live }) {
 }
 
 function RiderProfile({ riderKey, role }: { riderKey: string; role: string }) {
-  const r = useRange(30);
+  const r = useRange(30, "");
   const [reveal, setReveal] = useState(false);
   const { d, err, reload } = usePeople(`view=rider&key=${riderKey}&${r.q}${reveal ? "&reveal=1" : ""}`);
   const [tab, setTab] = useState("overview");

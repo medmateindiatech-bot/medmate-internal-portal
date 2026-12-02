@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { buildReport } from "@/server/tower/reports";
 import { ACTION_NAME, Button, field, inr, RULE_NAME as RULE } from "./kit";
-import { DataTable, Pills, Search, Tiles, Toggle, textMatch, type Col } from "./grid";
+import { DataTable, Pills, Search, Tiles, Toggle, textMatch, useUrlState, type Col } from "./grid";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = Record<string, any>;
 
@@ -34,11 +34,11 @@ const show = (v: number | null | undefined, how: string) => (v === null || v ===
 export function Reports({ city }: { city: string }) {
   const now = Date.now();
   const today = iso(now);
-  const [range, setRange] = useState<Range>("today");
-  const [custom, setCustom] = useState({ from: iso(now - 6 * 864e5), to: today });
-  const [compare, setCompare] = useState(true);
-  const [dim, setDim] = useState<Dim>("pharmacy");
-  const [bq, setBq] = useState("");
+  const [range, setRange] = useUrlState<Range>("range", "today");
+  const [custom, setCustom] = useUrlState("dates", { from: iso(now - 6 * 864e5), to: today });
+  const [compare, setCompare] = useUrlState("compare", true);
+  const [dim, setDim] = useUrlState<Dim>("dim", "pharmacy");
+  const [bq, setBq] = useUrlState("bq", "");
   const [r, setR] = useState<(R & { prev: { from: number; to: number; totals: Tot } | null }) | null>(null);
   const [err, setErr] = useState("");
   const ym = today.slice(0, 7);

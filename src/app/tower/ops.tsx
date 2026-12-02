@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Button, Chip, clock, field, inr } from "./kit";
-import { countBy, DataTable, FilterBar, Pills, Search, Sel, Tiles, Toggle, textMatch, type Col } from "./grid";
+import { countBy, DataTable, FilterBar, Pills, Search, Sel, Tiles, Toggle, textMatch, useUrlState, type Col } from "./grid";
 
 /**
  * Operations (Tier 2): automatic dispatch, delivery times learned from real orders, pharmacy stock, the customer
@@ -77,14 +77,14 @@ function Range({ from, to, set }: { from: string; to: string; set: (f: string, t
     </span>
   );
 }
-export function useRange(days: number) {
-  const [r, setR] = useState({ from: iso(Date.now() - days * 864e5), to: iso(Date.now()) });
+export function useRange(days: number, name = "dates") {
+  const [r, setR] = useUrlState(name, { from: iso(Date.now() - days * 864e5), to: iso(Date.now()) });
   return { ...r, q: `from=${r.from}&to=${r.to}`, el: <Range from={r.from} to={r.to} set={(from, to) => setR({ from, to })} /> };
 }
 export const Alerts = ({ list }: { list: { level: "red" | "amber"; text: string }[] }) => (list.length ? <span className="flex flex-wrap gap-1">{list.map((a) => <Chip key={a.text} tone={a.level}>{a.text}</Chip>)}</span> : <Chip tone="green">Papers in order</Chip>);
 
 export function Operations({ role }: { role: string }) {
-  const [sub, setSub] = useState<Sub>("dispatch");
+  const [sub, setSub] = useUrlState<Sub>("sub", "dispatch");
   const subs = SUBS.filter(([, , money]) => !money || role !== "agent");
   return (
     <div className="space-y-4">
@@ -106,13 +106,13 @@ function Dispatch({ role }: { role: string }) {
   const { d, err, reload } = useOps("view=dispatch");
   const [msg, setMsg] = useState("");
   const [now, setNow] = useState(() => Date.now());
-  const [q, setQ] = useState("");
-  const [state, setState] = useState("");
-  const [ph, setPh] = useState("");
-  const [cash, setCash] = useState(false);
-  const [express, setExpress] = useState(false);
-  const [rf, setRf] = useState("all");
-  const [rq, setRq] = useState("");
+  const [q, setQ] = useUrlState("q", "");
+  const [state, setState] = useUrlState("state", "");
+  const [ph, setPh] = useUrlState("ph", "");
+  const [cash, setCash] = useUrlState("cash", false);
+  const [express, setExpress] = useUrlState("express", false);
+  const [rf, setRf] = useUrlState("rf", "all");
+  const [rq, setRq] = useUrlState("rq", "");
   useEffect(() => { const t = setInterval(() => { reload(); setNow(Date.now()); }, 10000); return () => clearInterval(t); }, [reload]);
   if (!d) return <Err e={err} />;
   const stateOf = (w: Any) => (!w.dispatch ? "first" : w.dispatch.open ? "open" : "offered");
@@ -172,8 +172,8 @@ function Eta({ role }: { role: string }) {
   const { d, err, reload } = useOps("view=eta");
   const [edit, setEdit] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState("");
-  const [q, setQ] = useState("");
-  const [f, setF] = useState({ low: false, differs: false, few: false });
+  const [q, setQ] = useUrlState("q", "");
+  const [f, setF] = useUrlState("f", { low: false, differs: false, few: false });
   useEffect(() => { if (d) setEdit(Object.fromEntries(Object.entries(d.applied.times).map(([k, v]) => [k, String(v)]))); }, [d]);
   if (!d) return <Err e={err} />;
   const canApply = role === "manager";
@@ -229,13 +229,13 @@ function Eta({ role }: { role: string }) {
 
 // ------------------------------------------------------------------ stock
 export function Stock({ role }: { role: string }) {
-  const [ph, setPh] = useState("");
-  const [q, setQ] = useState("");
+  const [ph, setPh] = useUrlState("ph", "");
+  const [q, setQ] = useUrlState("q", "");
   const [msg, setMsg] = useState("");
-  const [pq, setPq] = useState("");
-  const [oq, setOq] = useState("");
-  const [how, setHow] = useState("");
-  const [dash, setDash] = useState("");
+  const [pq, setPq] = useUrlState("pq", "");
+  const [oq, setOq] = useUrlState("oq", "");
+  const [how, setHow] = useUrlState("how", "");
+  const [dash, setDash] = useUrlState("dash", "");
   const { d, err, reload } = useOps(`view=stock&ph=${ph}&q=${encodeURIComponent(q)}`);
   if (!d) return <Err e={err} />;
   const can = role !== "support";
@@ -290,12 +290,12 @@ export function Stock({ role }: { role: string }) {
 const KIND: Record<string, string> = { update: "Order update", on_the_way: "On the way", delivered: "Delivered", case: "Complaint", refund: "Refund", test: "Test", chat: "Support chat", partner: "Partner" };
 function Outbox({ role }: { role: string }) {
   const r = useRange(2);
-  const [status, setStatus] = useState("all");
+  const [status, setStatus] = useUrlState("status", "all");
   const [msg, setMsg] = useState("");
-  const [q, setQ] = useState("");
-  const [kind, setKind] = useState("");
-  const [by, setBy] = useState("");
-  const [order, setOrder] = useState(false);
+  const [q, setQ] = useUrlState("q", "");
+  const [kind, setKind] = useUrlState("kind", "");
+  const [by, setBy] = useUrlState("by", "");
+  const [order, setOrder] = useUrlState("withOrder", false);
   const { d, err, reload } = useOps(`view=outbox&${r.q}`);
   const CH = { whatsapp: "WhatsApp", sms: "SMS", test: "Test mode" } as Record<string, string>;
   const all: Any[] = d?.items ?? [];
@@ -337,12 +337,12 @@ const METHOD: Record<string, string> = { wallet: "MedMate Money", upi: "UPI", ba
 function Payments({ role }: { role: string }) {
   const r = useRange(7);
   const { d, err, reload } = useOps(`view=payments&${r.q}`);
-  const [status, setStatus] = useState("all");
-  const [q, setQ] = useState("");
-  const [method, setMethod] = useState("");
-  const [by, setBy] = useState("");
-  const [rule, setRule] = useState(false);
-  const [gap, setGap] = useState(false);
+  const [status, setStatus] = useUrlState("status", "all");
+  const [q, setQ] = useUrlState("q", "");
+  const [method, setMethod] = useUrlState("method", "");
+  const [by, setBy] = useUrlState("by", "");
+  const [rule, setRule] = useUrlState("rule", false);
+  const [gap, setGap] = useUrlState("gap", false);
   const refunds: Any[] = d?.refunds ?? [];
   const base = refunds.filter((x) => (!method || x.method === method) && (!by || x.approvedBy === by) && (!rule || x.rule) && textMatch(q, x.orderId, x.phone, x.utr, x.approvedBy, x.note));
   const shown = base.filter((x) => status === "all" || x.status === status);
@@ -425,13 +425,13 @@ function RefundPay({ x, can, done }: { x: Any; can: boolean; done: () => void })
 
 // ------------------------------------------------------------------ pharmacy partners
 function Partners({ role }: { role: string }) {
-  const [month, setMonth] = useState(new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 7));
+  const [month, setMonth] = useUrlState("month", new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 7));
   const { d, err, reload } = useOps(`view=partners&month=${month}`);
   const [open, setOpen] = useState<string | null>(null);
-  const [q, setQ] = useState("");
-  const [plan, setPlan] = useState("");
+  const [q, setQ] = useUrlState("q", "");
+  const [plan, setPlan] = useUrlState("plan", "");
   const NO = { papers: false, unpaid: false, low: false, missed: false, noOrders: false };
-  const [f, setF] = useState(NO);
+  const [f, setF] = useUrlState("f", NO);
   const cards: Any[] = d?.cards ?? [];
   const test: Record<keyof typeof NO, (c: Any) => boolean> = {
     papers: (c) => c.alerts.length > 0, unpaid: (c) => !c.paid && c.payable > 0, low: (c) => c.acceptedPct !== null && c.acceptedPct < 90, missed: (c) => c.missed + c.shorts > 0, noOrders: (c) => !c.delivered,
@@ -517,10 +517,10 @@ function RiderRecords({ role }: { role: string }) {
   const r = useRange(7);
   const { d, err, reload } = useOps(`view=riders&${r.q}`);
   const [open, setOpen] = useState<Any | null>(null);
-  const [status, setStatus] = useState("all");
-  const [q, setQ] = useState("");
-  const [papers, setPapers] = useState("");
-  const [eq, setEq] = useState("");
+  const [status, setStatus] = useUrlState("status", "all");
+  const [q, setQ] = useUrlState("q", "");
+  const [papers, setPapers] = useUrlState("papers", "");
+  const [eq, setEq] = useUrlState("eq", "");
   const canEdit = role === "manager" || role === "lead";
   const all: Any[] = d?.riders ?? [];
   const st = (x: Any) => (x.status === "suspended" ? "suspended" : x.onDuty ? "on" : "off");
@@ -604,11 +604,11 @@ function RiderForm({ x, role, done }: { x: Any; role: string; done: () => void }
 // ------------------------------------------------------------------ fraud
 function Fraud({ role }: { role: string }) {
   const { d, err, reload } = useOps("view=fraud");
-  const [show, setShow] = useState("open");
-  const [q, setQ] = useState("");
-  const [kind, setKind] = useState("");
-  const [level, setLevel] = useState("");
-  const [sort, setSort] = useState("level");
+  const [show, setShow] = useUrlState("show", "open");
+  const [q, setQ] = useUrlState("q", "");
+  const [kind, setKind] = useUrlState("kind", "");
+  const [level, setLevel] = useUrlState("level", "");
+  const [sort, setSort] = useUrlState("sort", "level");
   const flags: Any[] = d?.flags ?? [];
   const names: Record<string, string> = d?.names ?? {};
   const base = flags.filter((f) => (!kind || f.kind === kind) && (!level || f.level === level) && textMatch(q, f.who, f.detail, f.review?.outcome, f.review?.by, ...f.orders));

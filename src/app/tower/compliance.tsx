@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Button, Chip, clock, field, inr } from "./kit";
-import { countBy, DataTable, FilterBar, Pills, Search, Sel, Tiles, Toggle, textMatch, type Col } from "./grid";
+import { countBy, DataTable, FilterBar, Pills, Search, Sel, Tiles, Toggle, textMatch, useUrlState, type Col } from "./grid";
 
 /**
  * Compliance (Tier 1): the Schedule H1 register, batch recall, cold-chain log, customer privacy requests, data
@@ -34,7 +34,7 @@ async function act(body: Any) {
 }
 
 export function Compliance({ role }: { role: string }) {
-  const [sub, setSub] = useState<Sub>("h1");
+  const [sub, setSub] = useUrlState<Sub>("sub", "h1");
   if (role === "agent") return <p className="rounded-xl border border-line bg-surface p-4 text-sm text-muted">Compliance records are for shift leads, city managers and support.</p>;
   return (
     <div className="space-y-4">
@@ -68,8 +68,8 @@ const Box = ({ title, note, right, children }: { title: string; note?: string; r
 const Err = ({ e }: { e: string }) => (e ? <p className="t-caption font-bold text-red" role="alert">{e}</p> : null);
 /** Quick periods (7, 30, 90, 180 days) or any dates up to six months. */
 function usePeriod(days: number) {
-  const [p, setP] = useState(String(days));
-  const [r, setR] = useState({ from: iso(Date.now() - (days - 1) * 864e5), to: iso(Date.now()) });
+  const [p, setP] = useUrlState("period", String(days));
+  const [r, setR] = useUrlState("dates", { from: iso(Date.now() - (days - 1) * 864e5), to: iso(Date.now()) });
   const pick = (k: string) => { setP(k); if (k !== "custom") setR({ from: iso(Date.now() - (Number(k) - 1) * 864e5), to: iso(Date.now()) }); };
   const el = (
     <span className="flex flex-wrap items-center gap-2">
@@ -88,10 +88,10 @@ function H1() {
   const r = usePeriod(7);
   const q = `view=h1&from=${r.from}&to=${r.to}`;
   const { d, err } = useView<{ rows: H1Row[] }>(q);
-  const [s, setS] = useState("");
-  const [ph, setPh] = useState("");
-  const [med, setMed] = useState("");
-  const [f, setF] = useState({ noRx: false, noBatch: false, notChecked: false });
+  const [s, setS] = useUrlState("s", "");
+  const [ph, setPh] = useUrlState("ph", "");
+  const [med, setMed] = useUrlState("med", "");
+  const [f, setF] = useUrlState("f", { noRx: false, noBatch: false, notChecked: false });
   const rows = d?.rows ?? [];
   const noBatch = (x: H1Row) => x.items.some((i) => !i.batch);
   const shown = rows.filter((x) => (!ph || x.pharmacy === ph) && (!med || x.items.some((i) => i.name === med)) && (!f.noRx || !x.prescriber) && (!f.noBatch || noBatch(x)) && (!f.notChecked || !x.checkedBy)
@@ -140,8 +140,8 @@ function Recall({ role }: { role: string }) {
   const [batch, setBatch] = useState("");
   const [q, setQ] = useState<string | null>(null);
   const { d, err } = useView<{ hits: Hit[] }>(q);
-  const [show, setShow] = useState("all");
-  const [ph, setPh] = useState("");
+  const [show, setShow] = useUrlState("show", "all");
+  const [ph, setPh] = useUrlState("ph", "");
   const hits = d?.hits ?? [];
   const shown = hits.filter((h) => (show === "all" || (show === "delivered") === h.delivered) && (!ph || h.pharmacy === ph));
   const cols: Col<Hit>[] = [
@@ -178,10 +178,10 @@ type ColdOrder = { orderId: string; at: number; pharmacy: string; breach: boolea
 function Cold() {
   const r = usePeriod(7);
   const { d, err } = useView<{ orders: ColdOrder[] }>(`view=cold&from=${r.from}&to=${r.to}`);
-  const [show, setShow] = useState("all");
-  const [s, setS] = useState("");
-  const [ph, setPh] = useState("");
-  const [noHand, setNoHand] = useState(false);
+  const [show, setShow] = useUrlState("show", "all");
+  const [s, setS] = useUrlState("s", "");
+  const [ph, setPh] = useUrlState("ph", "");
+  const [noHand, setNoHand] = useUrlState("noHand", false);
   const all = d?.orders ?? [];
   const temps = (o: ColdOrder) => o.readings.map((x) => x.temp);
   const handed = (o: ColdOrder) => o.readings.some((x) => /hand|deliver|customer/i.test(x.where));
@@ -229,10 +229,10 @@ const answerDays = (xs: { at: number; closedAt?: number }[]) => {
 };
 function Privacy({ role }: { role: string }) {
   const { d, err, reload } = useView<{ items: Prq[]; kinds: Record<string, string>; inactive: number; inactiveYears: number }>("view=privacy");
-  const [show, setShow] = useState("open");
-  const [kind, setKind] = useState("");
-  const [s, setS] = useState("");
-  const [sort, setSort] = useState("due");
+  const [show, setShow] = useUrlState("show", "open");
+  const [kind, setKind] = useUrlState("kind", "");
+  const [s, setS] = useUrlState("s", "");
+  const [sort, setSort] = useUrlState("sort", "due");
   const items = d?.items ?? [];
   const over = (x: Prq) => x.status === "open" && x.dueAt < Date.now();
   const base = items.filter((x) => (!kind || x.kind === kind) && textMatch(s, x.text, x.phone, x.reply, x.closedBy));
@@ -285,9 +285,9 @@ function Breaches({ role }: { role: string }) {
   const [f, setF] = useState({ what: "", data: "", people: "", foundAt: "" });
   const [e, setE] = useState("");
   const [adding, setAdding] = useState(false);
-  const [show, setShow] = useState("open");
-  const [s, setS] = useState("");
-  const [sort, setSort] = useState("newest");
+  const [show, setShow] = useUrlState("show", "open");
+  const [s, setS] = useUrlState("s", "");
+  const [sort, setSort] = useUrlState("sort", "newest");
   const add = async () => {
     const r = await act({ action: "breach_log", what: f.what, data: f.data, people: Number(f.people) || 0, foundAt: f.foundAt ? Date.parse(f.foundAt) : Date.now() });
     if (r) setE(r); else { setF({ what: "", data: "", people: "", foundAt: "" }); setAdding(false); setE(""); reload(); }
@@ -358,11 +358,11 @@ function BreachItem({ b, canEdit, done }: { b: BreachRow; canEdit: boolean; done
 type Con = { id: string; at: number; phone: string; name: string; kind: string; text: string; orderId?: string; status: string; dueAt: number; reply?: string; closedAt?: number; closedBy?: string };
 function Concerns({ role }: { role: string }) {
   const { d, err, reload } = useView<{ items: Con[]; kinds: Record<string, string> }>("view=concerns");
-  const [show, setShow] = useState("open");
-  const [kind, setKind] = useState("");
-  const [rider, setRider] = useState("");
-  const [s, setS] = useState("");
-  const [sort, setSort] = useState("due");
+  const [show, setShow] = useUrlState("show", "open");
+  const [kind, setKind] = useUrlState("kind", "");
+  const [rider, setRider] = useUrlState("rider", "");
+  const [s, setS] = useUrlState("s", "");
+  const [sort, setSort] = useUrlState("sort", "due");
   const items = d?.items ?? [];
   const over = (c: Con) => c.status === "open" && c.dueAt < Date.now();
   const base = items.filter((c) => (!kind || c.kind === kind) && (!rider || c.name === rider) && textMatch(s, c.text, c.name, c.phone, c.orderId, c.reply, c.closedBy));
@@ -417,9 +417,9 @@ function Welfare() {
     const end = new Date(Date.UTC(y, qs + 3, 1) - 864e5).toISOString().slice(0, 10);
     return { from, to: back ? end : iso(Date.now()) };
   };
-  const [p, setP] = useState("this");
-  const [r, setR] = useState(quarter(0));
-  const [s, setS] = useState("");
+  const [p, setP] = useUrlState("period", "this");
+  const [r, setR] = useUrlState("dates", quarter(0));
+  const [s, setS] = useUrlState("s", "");
   const q = `view=welfare&from=${r.from}&to=${r.to}`;
   const { d, err } = useView<Wel>(q);
   const pick = (k: string) => { setP(k); if (k === "this") setR(quarter(0)); if (k === "last") setR(quarter(1)); };

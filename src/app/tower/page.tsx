@@ -17,7 +17,9 @@ import { Customers, SupportChat } from "./customers";
 import { Returns } from "./returns";
 import { Activity, Board, Handover, Queue } from "./views";
 import { Pharmacies } from "./pharmacies";
-import { LiveDot, navCounts, Palette, Shortcuts, SideNav, TAB_LIST, tabLabel, TIcon, useShortcuts, type Tab } from "./shell";
+import { filterParams, ViewsBar, type View, type ViewsData } from "./saved-views";
+import { URL_EVENT } from "./grid";
+import { LiveDot, navCounts, Palette, Shortcuts, TAB_LIST, tabLabel, TIcon, TOP_ORDER, useShortcuts, type Tab } from "./shell";
 
 
 /**
@@ -101,39 +103,63 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
   const [stale, setStale] = useState(false);
   const [okAt, setOkAt] = useState<number | null>(null);
   const [city, setCity] = useState("");
-  const [rail, setRailState] = useState(false);
-  const [menu, setMenu] = useState(false);
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
   const [userMenu, setUserMenu] = useState(false);
   const [theme, setTheme] = useState<"system" | "light" | "dark">("system");
   const seen = useRef<Set<string> | null>(null);
 
-  // The section and the open order live in the address (?tab=board&order=NM-1), so a link shows a colleague the same
-  // screen and the browser's Back button works. The last section is also kept for this browser tab.
-  const writeUrl = (t: Tab, o: string | null, push: boolean) => {
-    const u = new URL(window.location.href);
-    u.searchParams.set("tab", t);
-    if (o) u.searchParams.set("order", o); else u.searchParams.delete("order");
-    if (u.href === window.location.href) return;
-    window.history[push ? "pushState" : "replaceState"](null, "", u);
-  };
-  const setTab = useCallback((t: Tab) => { setTabState(t); setOpenIdState(null); writeUrl(t, null, true); try { sessionStorage.setItem("tower-tab", t); } catch { /* ignore */ } }, []);
+  // The section, its filters and the open order live in the address (?tab=board&zone=z1&order=NM-1), so a link shows a
+  // colleague the same screen and the browser's Back button works. The last section is also kept for this browser tab.
+  const [navKey, setNavKey] = useState(0);
+  const [views, setViews] = useState<ViewsData | null>(null);
+  const viewsRef = useRef(views); viewsRef.current = views;
   const tabRef = useRef(tab); tabRef.current = tab;
-  const setOpenId = useCallback((id: string | null) => { setOpenIdState(id); writeUrl(tabRef.current, id, !!id); }, []);
+  /** Opens a section with exactly these filters (a fresh screen, so every filter reads them again). */
+  const show = useCallback((t: Tab, params: string, push: boolean) => {
+    const u = new URL(window.location.origin + window.location.pathname);
+    u.search = `tab=${t}${params ? `&${params}` : ""}`;
+    window.history[push ? "pushState" : "replaceState"](null, "", u);
+    setTabState(t); setOpenIdState(null); setNavKey((k) => k + 1);
+    window.dispatchEvent(new Event(URL_EVENT));
+    try { sessionStorage.setItem("tower-tab", t); } catch { /* ignore */ }
+  }, []);
+  const startView = (t: Tab) => { const d = viewsRef.current; const id = d?.defaults[t]; return id ? d!.items.find((v) => v.id === id) : undefined; };
+  /** Going to a section opens it with the person's start view for it, if they picked one. */
+  const setTab = useCallback((t: Tab) => show(t, startView(t)?.params ?? "", true), [show]);
+  const applyView = useCallback((v: View) => show(v.tab, v.params, true), [show]);
+  const setOpenId = useCallback((id: string | null) => {
+    setOpenIdState(id);
+    const u = new URL(window.location.href);
+    if (id) u.searchParams.set("order", id); else u.searchParams.delete("order");
+    if (u.href !== window.location.href) window.history[id ? "pushState" : "replaceState"](null, "", u);
+  }, []);
   useEffect(() => {
-    const read = () => {
+    const read = (back: boolean) => {
       const p = new URLSearchParams(window.location.search);
       let t = p.get("tab");
       if (!t) { try { t = sessionStorage.getItem("tower-tab"); } catch { /* ignore */ } }
       if (t === "riderhub") t = "riders";
       setTabState(TAB_LIST.some((x) => x.k === t) ? (t as Tab) : "queue");
       setOpenIdState(p.get("order"));
+      if (back) setNavKey((k) => k + 1);
     };
-    read();
-    window.addEventListener("popstate", read);
-    return () => window.removeEventListener("popstate", read);
+    read(false);
+    const pop = () => read(true);
+    window.addEventListener("popstate", pop);
+    return () => window.removeEventListener("popstate", pop);
   }, []);
+  // Saved views; a section opened without filters (and no order) starts with the person's start view.
+  useEffect(() => {
+    void fetch("/api/tower/views", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d: ViewsData | null) => {
+      if (!d) return;
+      setViews(d); viewsRef.current = d;
+      const p = new URLSearchParams(window.location.search);
+      const t = tabRef.current;
+      const v = startView(t);
+      if (v && !filterParams(window.location.search) && !p.get("order")) show(t, v.params, false);
+    }).catch(() => {});
+  }, [show]);
 
   const load = useCallback(async () => {
     const r = await fetch(`/api/tower/live${city ? `?city=${encodeURIComponent(city)}` : ""}`, { cache: "no-store" }).catch(() => null);
@@ -172,14 +198,12 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
       const c = sessionStorage.getItem("tower-city"); if (c) setCity(c);
       setSound(localStorage.getItem("tower-sound") !== "off");
       setAlerts(localStorage.getItem("tower-alerts") === "on");
-      setRailState(localStorage.getItem("tower-rail") === "on");
       const th = localStorage.getItem("medmate-theme"); if (th === "light" || th === "dark") setTheme(th);
     } catch { /* storage blocked */ }
   }, []);
   useEffect(() => { if (snap) document.title = `${snap.stats.red ? `(${snap.stats.red}) ` : ""}${tabLabel(tab)} · Control Tower`; }, [snap, tab]);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3500); return () => clearTimeout(t); }, [toast]);
 
-  const setRail = (v: boolean) => { setRailState(v); try { localStorage.setItem("tower-rail", v ? "on" : "off"); } catch { /* ignore */ } };
   const toggleSound = () => { const v = !sound; setSound(v); setToast(v ? "Sound on for new urgent problems" : "Sound off"); try { localStorage.setItem("tower-sound", v ? "on" : "off"); } catch { /* ignore */ } };
   const toggleAlerts = async () => {
     if (!("Notification" in window)) { setToast("This browser can't show desktop alerts"); return; }
@@ -205,7 +229,7 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
   const s = snap?.stats;
   const counts = navCounts(snap);
 
-  useShortcuts({ palette: () => setPalette(true), help: () => setHelp(true), rail: () => setRail(!rail), go: setTab, blocked: palette || help });
+  useShortcuts({ palette: () => setPalette(true), help: () => setHelp(true), go: setTab, blocked: palette || help });
   useEffect(() => {
     if (!openId || palette || help) return;
     const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !(e.target as HTMLElement)?.closest?.("input,textarea,select")) setOpenId(null); };
@@ -216,7 +240,6 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
     { id: "sound", label: sound ? "Turn sound off" : "Turn sound on", hint: "A short tone for each new urgent problem", icon: sound ? "mute" : "speaker", run: toggleSound },
     { id: "alerts", label: alerts ? "Turn desktop alerts off" : "Turn desktop alerts on", hint: "Show new urgent problems while the tower is in the background", icon: "desktop", run: () => void toggleAlerts() },
     { id: "theme", label: `Theme: ${theme === "system" ? "switch to dark" : theme === "dark" ? "switch to light" : "follow this computer"}`, icon: "moon", run: cycleTheme },
-    { id: "rail", label: rail ? "Show section names" : "Collapse the side menu", icon: rail ? "expand" : "collapse", keys: "[", run: () => setRail(!rail) },
     { id: "refresh", label: "Refresh now", icon: "refill", run: () => { void load(); setToast("Refreshed"); } },
     { id: "print", label: "Print fallback sheet", hint: "A paper copy for when the tower or the apps are down", icon: "print", run: () => window.open("/tower/print", "_blank", "noreferrer") },
     { id: "link", label: "Copy a link to this screen", hint: "Opens the same section and order for a colleague", icon: "share", run: () => { void navigator.clipboard?.writeText(window.location.href).then(() => setToast("Link copied"), () => setToast("Couldn't copy; use the address bar")); } },
@@ -238,44 +261,41 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
   ] : [];
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-page">
-      <aside className="hidden shrink-0 lg:block">
-        <SideNav tab={tab} go={setTab} counts={counts} rail={rail} setRail={setRail} />
-      </aside>
-      {menu && (
-        <div className="fixed inset-0 z-50 flex lg:hidden" onMouseDown={(e) => { if (e.target === e.currentTarget) setMenu(false); }} style={{ background: "rgb(20 32 26 / 0.45)" }}>
-          <div className="h-full shadow-sh3"><SideNav tab={tab} go={setTab} counts={counts} rail={false} setRail={setRail} mobile close={() => setMenu(false)} /></div>
-        </div>
-      )}
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="z-30 shrink-0 border-b border-line bg-surface">
-          <div className="flex h-14 items-center gap-3 px-3 sm:px-5">
-            <button type="button" onClick={() => setMenu(true)} className="rounded-lg p-2 text-ink-2 hover:bg-surface-2 lg:hidden" aria-label="Open menu"><TIcon name="menu" size={20} /></button>
-            <div className="min-w-0">
-              <p className="t-eyebrow hidden text-[10px] text-muted sm:block">{TAB_LIST.find((x) => x.k === tab)?.group}</p>
-              <h1 className="truncate text-[17px] font-bold leading-tight text-ink">{tabLabel(tab)}</h1>
+    <div className="flex min-h-dvh flex-col">
+      <header className="brand-zone sticky top-0 z-30 text-white">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-3 py-3 sm:px-5">
+          <div className="flex items-center gap-3"><Wordmark size={22} dark /><span className="t-eyebrow text-gold">Control Tower</span></div>
+          <h1 className="sr-only">{tabLabel(tab)}</h1>
+          {s && (
+            <div className="flex flex-wrap gap-2 text-sm" role="list" aria-label="Right now">
+              {kpis.map((x) => (
+                <button key={x.k} type="button" role="listitem" onClick={() => setTab(x.to)} title={`${x.hint}. Opens ${tabLabel(x.to)}.`}
+                  className={`rounded-lg px-2.5 py-1 text-left transition hover:ring-2 hover:ring-gold/70 ${x.tone === "red" ? "bg-[#c2392d] text-white" : x.tone === "amber" ? "bg-gold text-[#1b3d29]" : "bg-white/10"}`}>
+                  <span className="block text-[11px] leading-tight opacity-80">{x.k}</span><span className="block font-bold leading-tight tabular-nums">{x.v}</span>
+                </button>
+              ))}
             </div>
-            <button type="button" onClick={() => setPalette(true)} className="ml-auto flex h-9 min-w-0 items-center gap-2 rounded-xl border border-line-2 bg-surface-2 px-3 text-sm text-muted hover:border-green sm:w-72 md:w-80" aria-label="Search and commands (Command K)">
-              <TIcon name="search" size={16} /><span className="hidden truncate sm:inline">Search orders, people, commands…</span>
-              <kbd className="t-micro ml-auto hidden rounded border border-line-2 bg-surface px-1.5 py-0.5 sm:inline">⌘K</kbd>
+          )}
+          <div className="ml-auto flex items-center gap-2 text-sm">
+            <button type="button" onClick={() => setPalette(true)} className="flex h-8 items-center gap-2 rounded-lg bg-white/10 px-2.5 text-mint-200 hover:bg-white/15 hover:text-white" aria-label="Search and commands (Command K)" title="Search orders, people and commands (⌘K or /)">
+              <TIcon name="search" size={15} /><span className="hidden lg:inline">Search</span><kbd className="t-micro hidden rounded border border-white/25 px-1 lg:inline">⌘K</kbd>
             </button>
-            <span className="hidden md:inline-flex"><LiveDot at={okAt} stale={stale} /></span>
+            <LiveDot at={okAt} stale={stale} />
             {snap && snap.cities.length > 1 ? (
-              <select aria-label="City" value={snap.city.id} onChange={(e) => pickCity(e.target.value)} className={`${field} hidden h-9 font-semibold sm:block`}>
+              <select aria-label="City" value={snap.city.id} onChange={(e) => pickCity(e.target.value)} className="h-8 rounded-lg bg-white/10 px-2 text-sm font-semibold text-white outline-none [&>option]:text-ink">
                 {snap.cities.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
-            ) : snap && <span className="hidden text-sm font-semibold text-ink-2 sm:inline">{snap.city.name}</span>}
-            <button type="button" onClick={toggleSound} className="rounded-lg p-2 text-ink-2 hover:bg-surface-2" aria-pressed={sound} aria-label={sound ? "Sound on" : "Sound off"} title={sound ? "Sound on for new urgent problems" : "Sound off"}><TIcon name={sound ? "speaker" : "mute"} size={18} /></button>
+            ) : snap && <span className="font-semibold text-gold">{snap.city.name}</span>}
+            <button type="button" onClick={toggleSound} className="rounded-lg p-1.5 text-mint-200 hover:bg-white/10" aria-pressed={sound} aria-label={sound ? "Sound on" : "Sound off"} title={sound ? "Sound on for new urgent problems" : "Sound off"}><TIcon name={sound ? "speaker" : "mute"} size={18} /></button>
             <div className="relative">
-              <button type="button" onClick={() => setUserMenu(!userMenu)} aria-expanded={userMenu} aria-haspopup="menu" className="flex items-center gap-2 rounded-xl py-1 pl-1 pr-2 hover:bg-surface-2">
-                <span className="flex size-8 items-center justify-center rounded-full bg-forest text-[13px] font-bold text-gold">{me.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</span>
-                <span className="hidden text-left leading-tight xl:block"><span className="block text-[13px] font-semibold text-ink">{me.name}</span><span className="block text-[11px] text-muted">{me.roleName}</span></span>
+              <button type="button" onClick={() => setUserMenu(!userMenu)} aria-expanded={userMenu} aria-haspopup="menu" className="flex items-center gap-2 rounded-lg py-0.5 pl-0.5 pr-2 hover:bg-white/10">
+                <span className="flex size-7 items-center justify-center rounded-full bg-gold text-[12px] font-bold text-[#1b3d29]">{me.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</span>
+                <span className="hidden text-mint-200 xl:inline">{me.name} · {me.roleName}</span>
               </button>
               {userMenu && (
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setUserMenu(false)} />
-                  <div role="menu" className="absolute right-0 top-11 z-50 w-64 overflow-hidden rounded-xl bg-surface py-1 shadow-sh3 ring-1 ring-line">
+                  <div role="menu" className="absolute right-0 top-10 z-50 w-64 overflow-hidden rounded-xl bg-surface py-1 text-ink shadow-sh3 ring-1 ring-line">
                     <p className="border-b border-line px-3 py-2"><span className="block text-sm font-semibold">{me.name}</span><span className="t-caption text-muted">{me.roleName} · every action is recorded with your name</span></p>
                     {actions.filter((a) => ["alerts", "theme", "link", "print", "help", "out"].includes(a.id)).map((a) => (
                       <button key={a.id} type="button" role="menuitem" onClick={() => { setUserMenu(false); a.run(); }} className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm hover:bg-surface-2 ${a.id === "out" ? "border-t border-line font-semibold text-red" : "text-ink-2"}`}>
@@ -287,23 +307,27 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
               )}
             </div>
           </div>
-          {s && (
-            <div className="flex gap-2 overflow-x-auto border-t border-line px-3 py-2 sm:px-5" role="list" aria-label="Right now">
-              {kpis.map((x) => (
-                <button key={x.k} type="button" role="listitem" onClick={() => setTab(x.to)} title={`${x.hint}. Opens ${tabLabel(x.to)}.`}
-                  className={`flex shrink-0 items-baseline gap-2 rounded-lg px-3 py-1.5 text-left transition hover:ring-2 hover:ring-green ${x.tone === "red" ? "bg-[#c2392d] text-white" : x.tone === "amber" ? "bg-gold text-[#1b3d29]" : "bg-surface-2 text-ink ring-1 ring-line"}`}>
-                  <span className={`text-[12px] font-semibold ${x.tone ? "" : "text-muted"}`}>{x.k}</span><span className="text-[16px] font-bold tabular-nums">{x.v}</span>
-                </button>
-              ))}
-              <span className="ml-auto shrink-0 md:hidden"><LiveDot at={okAt} stale={stale} /></span>
-            </div>
-          )}
-        </header>
+        </div>
+        <nav className="flex gap-1 overflow-x-auto px-4" aria-label="Control tower sections">
+          {TOP_ORDER.map((k) => {
+            const c = counts[k];
+            const on = tab === k;
+            return (
+              <button key={k} type="button" onClick={() => setTab(k)} aria-current={on ? "page" : undefined} title={`g then ${TAB_LIST.find((x) => x.k === k)?.key}`}
+                className={`flex items-center gap-1.5 whitespace-nowrap rounded-t-xl px-4 py-2 text-sm font-semibold ${on ? "bg-page text-ink" : "text-mint-200 hover:text-white"}`}>
+                {tabLabel(k)}
+                {c && <span className={`min-w-5 rounded-full px-1.5 text-center text-[11px] font-bold leading-[18px] tabular-nums ${c.tone === "red" ? "bg-[#c2392d] text-white" : c.tone === "gold" ? "bg-gold text-[#1b3d29]" : on ? "bg-surface-3 text-ink" : "bg-white/15 text-white"}`}>{c.n}</span>}
+              </button>
+            );
+          })}
+        </nav>
+      </header>
 
-        <main className="flex-1 overflow-y-auto px-3 py-4 sm:px-5" id="tower-main">
+      <main className="flex-1 px-3 py-4 sm:px-5 [&_[data-q]]:scroll-mt-48" id="tower-main">
           {err && <p role="status" className={`t-caption mb-3 rounded-lg px-3 py-2 font-semibold ${stale ? "bg-gold-100 text-gold-ink" : "bg-red-bg text-red"}`}>{err}</p>}
           {!snap ? <Skeleton /> : (
-            <>
+            <div key={`${tab}:${navKey}`}>
+              <ViewsBar tab={tab} data={views} setData={setViews} apply={applyView} clear={() => show(tab, "", true)} toast={setToast} />
               {tab === "queue" && <Queue snap={snap} open={setOpenId} onDone={done} goTab={setTab} />}
               {tab === "board" && <Board snap={snap} open={setOpenId} />}
               {tab === "map" && <MapTab snap={snap} open={setOpenId} />}
@@ -320,14 +344,13 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
               {tab === "business" && <Business role={me.role} />}
               {tab === "customers" && <Customers role={me.role} openKey={custKey} />}
               {tab === "chat" && <SupportChat role={me.role} me={me.name} toCustomer={(k) => { setCustKey(k); setTab("customers"); }} />}
-            </>
+            </div>
           )}
         </main>
-      </div>
 
       {snap && order && <OrderDrawer o={order} problems={snap.problems.filter((p) => p.orderId === order.id)} me={snap.me} now={snap.now} claims={snap.claims} approvals={snap.approvals} onClose={() => setOpenId(null)} onDone={done} />}
       {snap && openId && !order && <div role="status" className="fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-xl bg-surface px-4 py-2.5 text-sm shadow-sh3 ring-1 ring-line">Order #{openId} is not live or from today in this city.<button type="button" className="font-semibold text-green-700 underline" onClick={() => setOpenId(null)}>Close</button></div>}
-      <Palette open={palette} close={() => setPalette(false)} snap={snap} go={setTab} openOrder={(id) => setOpenId(id)} actions={actions} />
+      <Palette open={palette} close={() => setPalette(false)} snap={snap} go={setTab} openOrder={(id) => setOpenId(id)} actions={actions} views={views?.items ?? []} tab={tab} applyView={applyView} />
       <Shortcuts open={help} close={() => setHelp(false)} />
       {toast && <div role="status" className="fixed bottom-5 left-1/2 z-[70] -translate-x-1/2 rounded-xl bg-forest px-4 py-2.5 text-sm font-semibold text-white shadow-sh3">{toast}</div>}
     </div>

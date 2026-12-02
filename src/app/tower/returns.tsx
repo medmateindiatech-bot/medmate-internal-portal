@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button, Chip, clock, field, inr, post, type Snap } from "./kit";
 import { Box, Err, iso, useOps, when } from "./ops";
-import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, Tiles, type Col } from "./grid";
+import { countBy, DataTable, FilterBar, Pills, Search, Sel, Toggle, textMatch, Tiles, useUrlState, type Col } from "./grid";
 
 /**
  * Returns queue (spec item 15, moved here from the /review desk). Problems customers reported on delivered orders:
@@ -19,16 +19,16 @@ const NORET = { pickupDue: false, picked: false, approval: false, cash: false, n
 const hrs = (h: number) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : `${Math.round(h * 10) / 10} h`);
 
 export function Returns({ snap, onDone, open }: { snap: Snap; onDone: (m: string) => void; open: (id: string) => void }) {
-  const [period, setPeriod] = useState("30");
+  const [period, setPeriod] = useUrlState("period", "30");
   const today = iso(snap.now);
   const { d, err, reload } = useOps(`view=returns&from=${iso(snap.now - (Number(period) - 1) * 864e5)}&to=${today}`);
   const waitingCount = snap.returns.length;
   useEffect(() => { reload(); }, [waitingCount, reload]);
-  const [status, setStatus] = useState<RetStatus>("all");
-  const [q, setQ] = useState("");
-  const [sel, setSel] = useState({ reason: "", want: "", pharmacy: "", rider: "", refundTo: "" });
-  const [f, setF] = useState(NORET);
-  const [cardSort, setCardSort] = useState("oldest");
+  const [status, setStatus] = useUrlState<RetStatus>("status", "all");
+  const [q, setQ] = useUrlState("q", "");
+  const [sel, setSel] = useUrlState("sel", { reason: "", want: "", pharmacy: "", rider: "", refundTo: "" });
+  const [f, setF] = useUrlState("f", NORET);
+  const [cardSort, setCardSort] = useUrlState("cardSort", "oldest");
   const items: Any[] = d?.items ?? [];
   const approval = (orderId: string) => snap.approvals.some((a) => a.orderId === orderId && a.kind === "refund");
   const test: Record<keyof typeof NORET, (r: Any) => boolean> = {
