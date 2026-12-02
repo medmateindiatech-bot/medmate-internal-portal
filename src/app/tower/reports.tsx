@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { buildReport } from "@/server/tower/reports";
-import { Button, inr } from "./kit";
+import { Button, inr, RULE_NAME as RULE } from "./kit";
 
 /**
  * Reports (spec item 13): the shift report (today) and the weekly ops review (last 7 days), with every number limited
@@ -10,11 +10,6 @@ import { Button, inr } from "./kit";
  */
 type R = Omit<Awaited<ReturnType<typeof buildReport>>, "perOrder"> & { orders: number };
 const iso = (t: number) => new Date(t + 5.5 * 3600e3).toISOString().slice(0, 10);
-const RULE: Record<string, string> = {
-  confirm: "Pharmacy not confirming", customer: "Waiting for customer", rx: "Prescription waiting", rider: "No rider", pickup: "Not picked up", gps: "No rider location",
-  cold: "Cold-chain at risk", riderfail: "Rider can't complete", unreachable: "Customer unreachable", late: "Promise at risk or late", otp: "Wrong delivery codes", sos: "Rider SOS",
-  stuck: "Stuck order", approval: "Needs approval", storequiet: "Pharmacy paused", cash: "Rider cash over limit", returning: "Going back", delayed: "Delay shown",
-};
 const ACTION: Record<string, string> = { advance: "Moved an order on", flag: "Flagged a problem", note: "Internal note", credit: "Goodwill credit", cancel_order: "Cancelled an order", cancel_parcel: "Cancelled a parcel", approve_return: "Approved a return", unlock_otp: "Unlocked a delivery code", cold_decision: "Cold-chain decision", clear_sos: "Closed an SOS", cash_deposit: "Recorded a cash deposit", return_decision: "Decided a return", approval_asked: "Asked for approval", approval_given: "Approved", approval_declined: "Declined a request", close_store: "Opened/closed a pharmacy", handover: "Wrote a handover", handover_ack: "Read a handover", settings: "Changed settings", export: "Downloaded a report", call: "Masked call", printed: "Printed the fallback sheet", sign_in: "Signed in with Google", dispatch_open: "Opened a trip to all riders", eta_apply: "Changed promised times", rain_mode: "Rain mode", stock: "Changed pharmacy stock", case_open: "Opened a case", case_resolve: "Resolved a case", refund_paid: "Recorded a refund payment", partner_record: "Updated a pharmacy record", pharmacy_payout: "Paid a pharmacy", rider_record: "Updated a rider record", rider_status: "Suspended/reinstated a rider", fraud_review: "Reviewed a fraud flag", auto_dispatch: "Offered a trip to a rider", offer: "Pharmacy offer", promotion: "Pharmacy promotion", plan: "Pharmacy plan", plan_bill: "Plan bill", lead: "Sales lead", go_live: "Pharmacy went live", place: "Hospital, nursing home or clinic", rider_pay: "Paid a rider", concern_answer: "Answered a rider concern", reveal_phone: "Saw a phone number", chat_close: "Closed a support chat" };
 
 export function Reports({ city }: { city: string }) {

@@ -38,6 +38,13 @@ export const FIX: Record<Rule, string> = {
   cash: "Ask the rider to deposit the cash before more cash orders",
 };
 
+/** Short names for each kind of problem, for filters and reports. */
+export const RULE_NAME: Record<string, string> = {
+  confirm: "Pharmacy not confirming", customer: "Waiting for customer", rx: "Prescription waiting", rider: "No rider", pickup: "Not picked up", gps: "No rider location",
+  cold: "Cold-chain at risk", riderfail: "Rider can't complete", unreachable: "Customer unreachable", late: "Promise at risk or late", otp: "Wrong delivery codes", sos: "Rider SOS",
+  stuck: "Stuck order", approval: "Needs approval", storequiet: "Pharmacy paused", cash: "Rider cash over limit", returning: "Going back", delayed: "Delay shown",
+};
+
 export const LEVEL = {
   red: { dot: "bg-red", chip: "bg-red-bg text-red", label: "Urgent" },
   amber: { dot: "bg-gold", chip: "bg-gold-100 text-gold-ink", label: "Soon" },
