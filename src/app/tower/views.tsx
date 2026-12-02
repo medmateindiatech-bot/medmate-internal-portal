@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ago, Button, Chip, clock, field, FIX, inr, LEVEL, post, promise, SPEED, type LogLine, type Prob, type Snap, type TowerOrder } from "./kit";
+import { ago, Button, Chip, clock, FIX, LEVEL, post, promise, SPEED, type LogLine, type Prob, type Snap, type TowerOrder } from "./kit";
 
 type Open = (id: string) => void;
 type Done = (msg: string) => void;
@@ -150,57 +150,6 @@ export function Pharmacies({ snap, onDone }: { snap: Snap; onDone: Done }) {
 }
 
 // ------------------------------------------------------------------ S6 · Riders now
-export function Riders({ snap, open, onDone }: { snap: Snap; open: Open; onDone: Done }) {
-  const [dep, setDep] = useState<Record<string, string>>({});
-  const trips = (phone: string) => snap.orders.filter((o) => o.status !== "cancelled" && o.stage < 3 && (o.rider?.phone === phone || o.parcels.some((g) => g.rider?.phone === phone)));
-  const delivered = (phone: string) => snap.orders.filter((o) => o.stage === 3 && o.status !== "cancelled" && (o.rider?.phone === phone || o.parcels.some((g) => g.rider?.phone === phone))).length;
-  const known = new Set(snap.riders.map((r) => r.phone));
-  // Riders seen on today's orders who have never opened the rider app (no duty record yet).
-  const extra = [...new Map(snap.orders.flatMap((o) => [o.rider, ...o.parcels.map((g) => g.rider)]).filter((x): x is { name: string; phone: string } => !!x && !known.has(x.phone)).map((x) => [x.phone, x])).values()];
-  const rows = [...snap.riders, ...extra.map((x) => ({ name: x.name, phone: x.phone, onDuty: false, since: null, seen: null, cash: 0, over: false, sos: null, onTrip: true, noApp: true }))]
-    .sort((a, b) => Number(b.onDuty) - Number(a.onDuty) || a.name.localeCompare(b.name));
-  const waiting = snap.orders.filter((o) => o.status !== "cancelled" && o.stage === 1 && !o.rider && !o.parcels.some((g) => g.rider));
-  const deposit = async (phone: string) => {
-    const r = await post({ action: "cash_deposit", phone, amount: Number(dep[phone] || 0) });
-    if (r.ok) setDep({ ...dep, [phone]: "" });
-    onDone(r.ok ? "Cash deposit recorded" : r.error ?? "Could not save");
-  };
-  const lastLoc = (phone: string) => Math.max(0, ...trips(phone).map((o) => o.riderLoc?.at ?? 0));
-  return (
-    <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
-      <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-        <table className="w-full text-sm">
-          <thead className="bg-surface-2 text-left text-ink-2"><tr>{["Rider", "Duty", "On trip", "Delivered today", "Cash held", "Last location", ""].map((h) => <th key={h} className="t-caption px-3 py-2 font-bold">{h}</th>)}</tr></thead>
-          <tbody>
-            {rows.map((r) => {
-              const t = trips(r.phone), loc = lastLoc(r.phone);
-              return (
-                <tr key={r.phone} className={`border-t border-line align-top ${r.sos ? "bg-red-bg/40" : ""}`}>
-                  <td className="px-3 py-2.5"><p className="font-semibold">{r.name}{r.sos && <span className="ml-1.5"><Chip tone="red">SOS {clock(r.sos.at)}</Chip></span>}</p><a className="t-caption text-green-700" href={`tel:+91${r.phone}`}>+91 {r.phone}</a></td>
-                  <td className="px-3 py-2.5">{"noApp" in r ? <span className="t-caption text-muted">No rider app</span> : r.onDuty ? <Chip tone="green">On duty{r.since ? ` · ${clock(r.since)}` : ""}</Chip> : <Chip>Off duty</Chip>}</td>
-                  <td className="px-3 py-2.5">{t.length ? t.map((o) => <button key={o.id} type="button" onClick={() => open(o.id)} className="t-caption mr-1 font-semibold text-green-700 underline">#{o.id}</button>) : <span className="text-muted">Free</span>}</td>
-                  <td className="px-3 py-2.5">{delivered(r.phone)}</td>
-                  <td className="px-3 py-2.5">{r.cash ? <span className={r.over ? "font-bold text-red" : ""}>{inr(r.cash)}{r.over ? " · over limit" : ""}</span> : "–"}</td>
-                  <td className="px-3 py-2.5">{loc ? <span className={snap.now - loc > 5 * 60000 ? "font-semibold text-red" : ""}>{ago(snap.now - loc)} ago</span> : <span className="text-muted">–</span>}</td>
-                  <td className="px-3 py-2.5">{r.cash > 0 && snap.me.canAct && <div className="flex gap-1.5"><input className={`${field} h-8 w-20`} inputMode="numeric" placeholder="₹" value={dep[r.phone] ?? ""} onChange={(e) => setDep({ ...dep, [r.phone]: e.target.value.replace(/\D/g, "").slice(0, 6) })} aria-label={`Cash ${r.name} handed in`} /><Button small tone="secondary" disabled={!Number(dep[r.phone])} onClick={() => deposit(r.phone)}>Handed in</Button></div>}</td>
-                </tr>
-              );
-            })}
-            {rows.length === 0 && <tr><td colSpan={7} className="t-caption px-3 py-8 text-center text-muted">No riders yet today.</td></tr>}
-          </tbody>
-        </table>
-        <p className="t-caption border-t border-line px-3 py-2 text-muted">Cash orders stop being offered to a rider holding more than {inr(snap.riderCashLimit)} until they hand it in. Rider pay and slots are in the Fleet portal.</p>
-      </div>
-      <section className="rounded-2xl border border-line bg-surface p-3">
-        <h3 className="t-title mb-2">Waiting for a rider · {waiting.length}</h3>
-        <p className="t-caption mb-2 text-muted">{snap.riders.filter((r) => r.onDuty && !r.onTrip).length} on duty and free right now.</p>
-        {waiting.map((o) => <button key={o.id} type="button" onClick={() => open(o.id)} className="mb-1.5 flex w-full items-center justify-between rounded-lg bg-surface-2 px-3 py-2 text-left text-sm hover:bg-mint-50"><span>#{o.id} · {o.phName}</span><span className="t-caption text-muted">{ago(snap.now - (o.stageAt[1] ?? o.at))}</span></button>)}
-        {waiting.length === 0 && <p className="t-caption text-muted">Every packed order has a rider.</p>}
-      </section>
-    </div>
-  );
-}
-
 // ------------------------------------------------------------------ S7 · Shift handover
 export function Handover({ snap, onDone }: { snap: Snap; onDone: Done }) {
   const [text, setText] = useState("");

@@ -15,7 +15,7 @@ import { Business } from "./business";
 import { RiderHub } from "./riderhub";
 import { Customers, SupportChat } from "./customers";
 import { Returns } from "./returns";
-import { Activity, Board, Handover, Pharmacies, Queue, Riders } from "./views";
+import { Activity, Board, Handover, Pharmacies, Queue } from "./views";
 
 const LiveMap = dynamic(() => import("./live-map"), { ssr: false, loading: () => <p className="t-caption text-muted">Loading map…</p> });
 
@@ -26,7 +26,7 @@ const LiveMap = dynamic(() => import("./live-map"), { ssr: false, loading: () =>
 type Me = { id: string; name: string; role: string; roleName: string };
 type Demo = { id: string; name: string; role: string; pin: string }[] | null;
 type Ways = { google: boolean; pin: boolean };
-const TABS = [["queue", "Problems"], ["board", "Live board"], ["map", "Map"], ["pharmacies", "Pharmacies"], ["business", "Pharmacy business"], ["riders", "Riders"], ["riderhub", "Rider hub"], ["customers", "Customers"], ["chat", "Support chat"], ["cases", "Complaints and refunds"], ["returns", "Returns"], ["ops", "Operations"], ["reports", "Reports"], ["compliance", "Compliance"], ["handover", "Shift handover"], ["activity", "Activity log"], ["settings", "Settings"]] as const;
+const TABS = [["queue", "Problems"], ["board", "Live board"], ["map", "Map"], ["pharmacies", "Pharmacies"], ["business", "Pharmacy business"], ["riders", "Riders"], ["customers", "Customers"], ["chat", "Support chat"], ["cases", "Complaints and refunds"], ["returns", "Returns"], ["ops", "Operations"], ["reports", "Reports"], ["compliance", "Compliance"], ["handover", "Shift handover"], ["activity", "Activity log"], ["settings", "Settings"]] as const;
 type Tab = (typeof TABS)[number][0];
 /** Safety refresh; changes arrive at once through the live update stream. */
 const POLL_MS = 15000;
@@ -129,9 +129,11 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
     evs.forEach((e) => window.addEventListener(e, beat, { passive: true }));
     return () => evs.forEach((e) => window.removeEventListener(e, beat));
   }, []);
+  const restoring = useRef<string | null | undefined>(undefined);
   useEffect(() => { try { const c = sessionStorage.getItem("tower-city"); if (c) setCity(c); } catch { /* ignore */ } }, []);
-  useEffect(() => { try { setTab((sessionStorage.getItem("tower-tab") as Tab) || "queue"); setSound(localStorage.getItem("tower-sound") !== "off"); } catch { /* storage blocked */ } }, []);
-  useEffect(() => { try { sessionStorage.setItem("tower-tab", tab); } catch { /* ignore */ } }, [tab]);
+  useEffect(() => { try { { const t = sessionStorage.getItem("tower-tab"); const next = t === "riderhub" ? "riders" : TABS.some(([k]) => k === t) ? (t as Tab) : "queue"; restoring.current = next; setTab(next); } setSound(localStorage.getItem("tower-sound") !== "off"); } catch { /* storage blocked */ } }, []);
+  // Don't overwrite the saved tab with the first render's default before it has been restored.
+  useEffect(() => { if (restoring.current === undefined || (restoring.current !== null && tab !== restoring.current)) return; restoring.current = null; try { sessionStorage.setItem("tower-tab", tab); } catch { /* ignore */ } }, [tab]);
   useEffect(() => { if (snap) document.title = `${snap.stats.red ? `(${snap.stats.red}) ` : ""}Control Tower · MedMate`; }, [snap]);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3500); return () => clearTimeout(t); }, [toast]);
 
@@ -186,7 +188,7 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
             {tab === "board" && <Board snap={snap} open={setOpenId} />}
             {tab === "map" && <LiveMap snap={snap} open={setOpenId} />}
             {tab === "pharmacies" && <Pharmacies snap={snap} onDone={done} />}
-            {tab === "riders" && <Riders snap={snap} open={setOpenId} onDone={done} />}
+            {tab === "riders" && <RiderHub role={me.role} live={{ snap, open: setOpenId, onDone: done }} />}
             {tab === "handover" && <Handover snap={snap} onDone={done} />}
             {tab === "activity" && <Activity open={setOpenId} />}
             {tab === "settings" && <SettingsView onDone={done} />}
@@ -196,7 +198,6 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
             {tab === "cases" && <Cases role={me.role} />}
             {tab === "ops" && <Operations role={me.role} />}
             {tab === "business" && <Business role={me.role} />}
-            {tab === "riderhub" && <RiderHub role={me.role} />}
             {tab === "customers" && <Customers role={me.role} openKey={custKey} />}
             {tab === "chat" && <SupportChat role={me.role} toCustomer={(k) => { setCustKey(k); setTab("customers"); }} />}
           </>

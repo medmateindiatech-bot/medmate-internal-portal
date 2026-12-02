@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Button, Chip, clock, field, inr } from "./kit";
+import { ago, Button, Chip, clock, field, inr, post, type Snap } from "./kit";
 import { Alerts, Box, date, Err, iso, Table, useRange, when } from "./ops";
 
 /**
- * Rider hub (tower): who is delivering, going to a pickup, free, off duty or suspended right now; and for each rider a
+ * Riders tab (tower): live duty, cash held and hand-ins, orders waiting for a rider; who is delivering, going to a pickup, free, off duty or suspended right now; and for each rider a
  * profile with papers, performance, every trip, cash and pay, pay runs, complaints about them and their own concerns.
  */
 type Any = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -26,12 +26,27 @@ export async function peopleAct(body: Any) {
 }
 const STATUS: Record<string, [string, "green" | "amber" | "plain" | "red" | "forest"]> = { delivering: ["Delivering now", "forest"], pickup: ["Going to pickup", "amber"], free: ["On duty, free", "green"], off: ["Off duty", "plain"], suspended: ["Suspended", "red"] };
 
-export function RiderHub({ role }: { role: string }) {
-  const { d, err } = usePeople("view=riders", 15000);
+type Live = { snap: Snap; open: (id: string) => void; onDone: (msg: string) => void };
+
+export function RiderHub({ role, live }: { role: string; live: Live }) {
+  const { d, err, reload } = usePeople("view=riders", 15000);
   const [filter, setFilter] = useState("all");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const [dep, setDep] = useState<Record<string, string>>({});
+  const { snap } = live;
+  const waiting = snap.orders.filter((o) => o.status !== "cancelled" && o.stage === 1 && !o.rider && !o.parcels.some((g) => g.rider));
+  const freeNow = snap.riders.filter((r) => r.onDuty && !r.onTrip).length;
   if (!d) return <Err e={err} />;
+  // Live duty, cash and SOS come from the tower snapshot (every few seconds); match by name and last 4 digits.
+  const liveOf = (r: Any) => snap.riders.find((x) => x.phone.slice(-4) === r.key && x.name === r.name) ?? snap.riders.find((x) => x.phone.slice(-4) === r.key);
+  // Riders who never opened the rider app have no duty record; their number is still on today's orders.
+  const phoneOf = (r: Any) => liveOf(r)?.phone ?? snap.orders.flatMap((o) => [o.rider, ...o.parcels.map((g) => g.rider)]).find((x) => x && x.phone.slice(-4) === r.key && x.name === r.name)?.phone;
+  const deposit = async (phone: string) => {
+    const x = await post({ action: "cash_deposit", phone, amount: Number(dep[phone] || 0) });
+    if (x.ok) { setDep({ ...dep, [phone]: "" }); reload(); }
+    live.onDone(x.ok ? "Cash deposit recorded" : x.error ?? "Could not save");
+  };
   const list = d.riders.filter((r: Any) => (filter === "all" || r.status === filter || (filter === "active" && ["delivering", "pickup", "free"].includes(r.status))) && (!q || r.name.toLowerCase().includes(q.toLowerCase()) || r.key.includes(q)));
   return (
     <div className="space-y-4">
@@ -40,14 +55,23 @@ export function RiderHub({ role }: { role: string }) {
           <button key={k} type="button" onClick={() => setFilter(String(k))} className={`rounded-xl px-3 py-2 text-left ${filter === k ? "bg-forest text-white" : "bg-surface ring-1 ring-line"}`}><span className="block text-xs opacity-80">{t}</span><b className="text-lg">{n}</b></button>
         ))}
       </div>
-      <Box title="Riders" right={<input className={`${field} h-8 w-48`} placeholder="Name or last 4 digits" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search riders" />} note="Refreshes every 15 seconds. Open a rider for their profile, trips, money, complaints and concerns.">
-        {list.length === 0 ? <p className="t-caption text-muted">No riders here.</p> : <Table head={["Rider", "Phone", "Now", "Trips in hand", "Last seen", "Delivered today", "Earned today", "Papers", ""]} rows={list.map((r: Any) => [
-          <b key="n">{r.name}{r.sos && <span className="ml-1"><Chip tone="red">SOS {clock(r.sos)}</Chip></span>}</b>, r.phoneMasked,
-          <Chip key="s" tone={STATUS[r.status][1]}>{STATUS[r.status][0]}{r.onDutySince ? ` · since ${clock(r.onDutySince)}` : ""}</Chip>,
-          r.trips.length ? r.trips.map((t: Any) => `#${t.id} (${t.stage === 2 ? "on the way" : "pickup"} · ${t.pharmacy}${t.cash ? ` · cash ${inr(t.cash)}` : ""})`).join(", ") : "–",
+      <Box title={`Waiting for a rider · ${waiting.length}`} note={`${freeNow} on duty and free right now.`}>
+        {waiting.length === 0 ? <p className="t-caption text-muted">Every packed order has a rider.</p> : <div className="flex flex-wrap gap-1.5">{waiting.map((o) => <button key={o.id} type="button" onClick={() => live.open(o.id)} className="rounded-lg bg-surface-2 px-3 py-1.5 text-left text-sm hover:bg-mint-50">#{o.id} · {o.phName} <span className="t-caption text-muted">· {ago(snap.now - (o.stageAt[1] ?? o.at))}</span></button>)}</div>}
+      </Box>
+      <Box title="Riders" right={<input className={`${field} h-8 w-48`} placeholder="Name or last 4 digits" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search riders" />} note={`Refreshes every 15 seconds. Open a rider for their profile, trips, money, complaints and concerns. Cash orders stop being offered to a rider holding more than ${inr(snap.riderCashLimit)} until they hand it in.`}>
+        {list.length === 0 ? <p className="t-caption text-muted">No riders here.</p> : <Table head={["Rider", "Phone", "Now", "Trips in hand", "Last seen", "Delivered today", "Earned today", "Cash held", "Papers", ""]} rows={list.map((r: Any) => {
+          const lv = liveOf(r);
+          return [
+          <b key="n">{r.name}{r.sos && <span className="ml-1"><Chip tone="red">SOS {clock(r.sos)}</Chip></span>}</b>,
+          <span key="p">{r.phoneMasked}{phoneOf(r) && snap.me.canAct && <a className="t-caption ml-1.5 font-semibold text-green-700" href={`tel:+91${phoneOf(r)}`}>Call</a>}</span>,
+          <span key="s"><Chip tone={STATUS[r.status][1]}>{STATUS[r.status][0]}{r.onDutySince ? ` · since ${clock(r.onDutySince)}` : ""}</Chip>{!lv && <span className="t-caption block text-muted">No rider app</span>}</span>,
+          r.trips.length ? <span key="t">{r.trips.map((t: Any) => <span key={t.id} className="block"><button type="button" onClick={() => live.open(t.id)} className="font-semibold text-green-700 underline">#{t.id}</button> <span className="t-caption text-ink-2">{t.stage === 2 ? "on the way" : "pickup"} · {t.pharmacy}{t.cash ? ` · cash ${inr(t.cash)}` : ""}</span></span>)}</span> : "–",
           r.seenMinAgo === null ? "–" : <span key="seen" className={r.seenMinAgo > 5 && ["delivering", "pickup"].includes(r.status) ? "font-semibold text-red" : ""}>{r.seenMinAgo} min ago{!r.located ? " · no location" : ""}</span>,
-          r.deliveredToday, inr(r.earnedToday), r.alerts ? <Chip key="a" tone="amber">{r.alerts} to check</Chip> : <Chip key="a" tone="green">OK</Chip>,
-          <Button key="o" small tone="ghost" onClick={() => setOpen(open === r.key ? null : r.key)}>{open === r.key ? "Close" : "Profile"}</Button>])} />}
+          r.deliveredToday, inr(r.earnedToday),
+          lv?.cash ? <div key="c" className="space-y-1"><span className={lv.over ? "font-bold text-red" : ""}>{inr(lv.cash)}{lv.over ? " · over limit" : ""}</span>{snap.me.canAct && <div className="flex gap-1"><input className={`${field} h-8 w-20`} inputMode="numeric" placeholder="₹" value={dep[lv.phone] ?? ""} onChange={(e) => setDep({ ...dep, [lv.phone]: e.target.value.replace(/\D/g, "").slice(0, 6) })} aria-label={`Cash ${r.name} handed in`} /><Button small tone="secondary" disabled={!Number(dep[lv.phone])} onClick={() => deposit(lv.phone)}>Handed in</Button></div>}</div> : "–",
+          r.alerts ? <Chip key="a" tone="amber">{r.alerts} to check</Chip> : <Chip key="a" tone="green">OK</Chip>,
+          <Button key="o" small tone="ghost" onClick={() => setOpen(open === r.key ? null : r.key)}>{open === r.key ? "Close" : "Profile"}</Button>];
+        })} />}
       </Box>
       {open && <RiderProfile key={open} riderKey={open} role={role} />}
     </div>
