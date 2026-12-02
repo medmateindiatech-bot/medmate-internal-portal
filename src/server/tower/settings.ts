@@ -57,9 +57,10 @@ export type Settings = {
    * Escalation (like an on-call tool's "not acknowledged" timer): an urgent problem nobody has taken goes to the shift
    * leads after `leadMin` minutes of being urgent, and to the city managers after `managerMin`. Taking it (a claim)
    * stops the clock; a claim lapses after 5 minutes unless renewed. "Soon" problems never escalate. A rider SOS goes to
-   * the shift leads at once when `sosAtOnce` is on.
+   * the shift leads at once when `sosAtOnce` is on. With `sms` on, each step is also texted to the people at that step
+   * (see escalation.ts): only those signed in this shift unless `smsAll`, at most `smsPerHour` texts a person an hour.
    */
-  escalation: { on: boolean; leadMin: number; managerMin: number; sosAtOnce: boolean };
+  escalation: { on: boolean; leadMin: number; managerMin: number; sosAtOnce: boolean; sms: boolean; smsAll: boolean; smsPerHour: number };
   ops: { autoDispatch: boolean; offerSec: number; tries: number; groupKm: number; maxActive: number; rain: boolean; rainExtraMin: number; caseHours: number; autoRefundUpTo: number; commissionPct: number; farDeliveryM: number };
   updatedAt?: number;
   updatedBy?: string;
@@ -92,7 +93,7 @@ export const DEFAULT_SETTINGS: Settings = {
     ],
     trialDays: 30, promoMinCpo: 10, promoMaxBoost: 10, chatReplyMin: 5,
   },
-  escalation: { on: true, leadMin: 5, managerMin: 15, sosAtOnce: true },
+  escalation: { on: true, leadMin: 5, managerMin: 15, sosAtOnce: true, sms: true, smsAll: false, smsPerHour: 6 },
   ops: { autoDispatch: true, offerSec: 45, tries: 3, groupKm: 2, maxActive: 2, rain: false, rainExtraMin: 10, caseHours: 24, autoRefundUpTo: 200, commissionPct: 12, farDeliveryM: 300 },
 };
 
@@ -188,7 +189,7 @@ export async function saveSettings(by: Staff, input: unknown): Promise<Settings 
     farDeliveryM: num(o.farDeliveryM, 50, 5000, "Distance that flags a delivery as far from the address (m)"),
   };
   const e = { ...cur.escalation, ...(b.escalation ?? {}) };
-  const escalation = { on: e.on === true, sosAtOnce: e.sosAtOnce === true, leadMin: num(e.leadMin, 1, 60, "Minutes before an urgent problem goes to the shift lead"), managerMin: num(e.managerMin, 2, 240, "Minutes before an urgent problem goes to the city manager") };
+  const escalation = { on: e.on === true, sosAtOnce: e.sosAtOnce === true, sms: e.sms === true, smsAll: e.smsAll === true, smsPerHour: num(e.smsPerHour, 1, 30, "Escalation texts a person may get an hour"), leadMin: num(e.leadMin, 1, 60, "Minutes before an urgent problem goes to the shift lead"), managerMin: num(e.managerMin, 2, 240, "Minutes before an urgent problem goes to the city manager") };
   if (escalation.managerMin <= escalation.leadMin) throw new HttpError(400, "The city manager step must come after the shift lead step");
   const next: Settings = { timers, creditLimit, approvals, riderCashLimit, cities, scopes, dashboardStores, compliance, riderPay, business, escalation, ops, updatedAt: Date.now(), updatedBy: by.name };
   const changes = settingsChanges(cur, next, settingNames());

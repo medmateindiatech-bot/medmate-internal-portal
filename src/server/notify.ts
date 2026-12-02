@@ -15,7 +15,7 @@ import { dbGet, dbGetMany, dbList, dbSet } from "./db";
  *
  * Every message is kept in `outbox` / `msg:<time>-<rand>` for 90 days of audit, phone masked in the tower view.
  */
-export type MsgKind = "update" | "on_the_way" | "delivered" | "case" | "refund" | "test" | "chat" | "partner";
+export type MsgKind = "update" | "on_the_way" | "delivered" | "case" | "refund" | "test" | "chat" | "partner" | "escalation";
 export type OutMsg = { id: string; at: number; phone: string; orderId?: string; kind: MsgKind; text: string; channel: "whatsapp" | "sms" | "test"; status: "sent" | "failed" | "test"; error?: string; providerId?: string; by?: string };
 
 const stamp = () => `${Date.now().toString(36).padStart(9, "0")}-${randomBytes(3).toString("hex")}`;
@@ -43,10 +43,13 @@ async function deliver(ch: OutMsg["channel"], phone: string, text: string): Prom
   } catch (e) { return { ok: false, error: String((e as Error).message ?? e).slice(0, 200) }; }
 }
 
-/** Sends one message to a customer. Never throws: a failed send is recorded for the tower and the order goes on. */
-export async function notify(phone: string, text: string, kind: MsgKind, orderId?: string, by?: string): Promise<OutMsg> {
+/** SMS only (Twilio), or test mode without it: for staff alerts, which must not depend on a WhatsApp 24-hour window. */
+export const smsChannel = (): OutMsg["channel"] => (process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM ? "sms" : "test");
+
+/** Sends one message (to a customer, or to staff with `smsOnly`). Never throws: a failed send is recorded for the tower and the work goes on. */
+export async function notify(phone: string, text: string, kind: MsgKind, orderId?: string, by?: string, smsOnly = false): Promise<OutMsg> {
   const p = phone.replace(/\D/g, "").slice(-10);
-  const ch = channel();
+  const ch = smsOnly ? smsChannel() : channel();
   const res = p.length === 10 ? await deliver(ch, p, text.slice(0, 900)) : { ok: false, error: "No mobile number" };
   const m: OutMsg = { id: stamp(), at: Date.now(), phone: p, orderId, kind, text: text.slice(0, 900), channel: ch, status: ch === "test" ? "test" : res.ok ? "sent" : "failed", error: res.error, providerId: res.id, by };
   await dbSet("outbox", `msg:${m.id}`, m).catch(() => {});
@@ -63,5 +66,5 @@ export async function outbox(opts: { since: number; status?: string; limit?: num
 export async function resend(id: string, by: string) {
   const m = await dbGet<OutMsg>("outbox", `msg:${id}`);
   if (!m) return null;
-  return notify(m.phone, m.text, m.kind, m.orderId, by);
+  return notify(m.phone, m.text, m.kind, m.orderId, by, m.kind === "escalation");
 }

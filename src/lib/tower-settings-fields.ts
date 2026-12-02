@@ -15,11 +15,14 @@ export const SECTIONS: SectionDef[] = [
   { id: "t-customer", title: "Customer and prescription timers", note: "Minutes.", fields: [t("customerAmber", "Customer hasn't answered: amber after"), t("rxAmber", "Prescription not verified: amber after"), t("promiseWarn", "Warn this long before the promise"), t("unreachableWait", "Customer unreachable: wait before return")] },
   { id: "t-rider", title: "Rider timers", note: "Minutes unless marked.", fields: [t("riderAmber", "No rider: amber after"), t("riderRed", "No rider: red after"), t("riderFastAmber", "Express no rider: amber after"), t("riderFastRed", "Express no rider: red after"), t("pickupAmber", "Not picked up: amber after"), t("gpsStale", "No live location for"), t("coldWarn", "Cold-chain: warn after pickup"), t("coldLimit", "Cold-chain: limit after pickup"), t("otpMaxTries", "Wrong delivery codes before lock")] },
   { id: "t-cleanup", title: "Clean-up", fields: [t("stuckHours", "Unfinished order counts as stuck after (hours)")] },
-  { id: "escalation", title: "Escalation", note: "An urgent problem nobody has taken goes up a level. Taking it stops the clock; \"soon\" problems never escalate.", fields: [
+  { id: "escalation", title: "Escalation", note: "An urgent problem nobody has taken goes up a level. Taking it stops the clock; \"soon\" problems never escalate. Texts go to the phone on each person's tower account (TOWER_STAFF) through Twilio; without Twilio they are only kept in Operations → Messages.", fields: [
     { path: "escalation.on", label: "Escalate urgent problems nobody has taken", kind: "bool" },
     { path: "escalation.leadMin", label: "Minutes urgent and untaken before it goes to the shift lead" },
     { path: "escalation.managerMin", label: "Minutes urgent and untaken before it goes to the city manager" },
     { path: "escalation.sosAtOnce", label: "A rider SOS goes to the shift lead at once", kind: "bool" },
+    { path: "escalation.sms", label: "Also text (SMS) the shift lead or city manager at each step", kind: "bool" },
+    { path: "escalation.smsAll", label: "Text everyone in that role, not only those signed in this shift", kind: "bool" },
+    { path: "escalation.smsPerHour", label: "Most escalation texts one person gets an hour" },
   ] },
   { id: "money", title: "Money and approvals", fields: [
     { path: "creditLimit.agent", label: "Goodwill credit limit · Desk agent (₹)" }, { path: "creditLimit.lead", label: "Goodwill credit limit · Shift lead (₹)" }, { path: "creditLimit.manager", label: "Goodwill credit limit · City manager (₹)" },

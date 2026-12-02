@@ -131,6 +131,12 @@ export async function requireStaff(): Promise<Staff> {
   return staff;
 }
 
+/** For escalation texts: who is signed in (session not yet expired) and when they last clicked or typed. */
+export async function staffPresence(): Promise<{ id: string; activeAt: number; sessionEnds: number } | null> {
+  const p = await readCookie();
+  return p && p.exp > Date.now() ? { id: p.i, activeAt: p.seen, sessionEnds: p.exp } : null;
+}
+
 /** The staff member's own phone (the cloud phone rings it first), or "". */
 export const staffPhone = (id: string) => directory().find((a) => a.id === id)?.phone ?? "";
 /** The account for a Google sign-in email, if one is set up. */

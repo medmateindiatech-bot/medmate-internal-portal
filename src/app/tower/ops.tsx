@@ -10,7 +10,7 @@ import { countBy, DataTable, FilterBar, Pills, Search, Sel, Tiles, Toggle, textM
  * records with earnings and hours, and fraud checks. Support sees everything and changes nothing.
  */
 type Sub = "dispatch" | "eta" | "stock" | "outbox" | "payments" | "partners" | "riders" | "fraud";
-const SUBS: [Sub, string, boolean][] = [["dispatch", "Dispatch", false], ["eta", "Delivery times", false], ["stock", "Pharmacy stock", false], ["outbox", "Customer messages", false], ["payments", "Refunds and cash", true], ["partners", "Pharmacy partners", true], ["riders", "Rider records", true], ["fraud", "Fraud checks", true]];
+const SUBS: [Sub, string, boolean][] = [["dispatch", "Dispatch", false], ["eta", "Delivery times", false], ["stock", "Pharmacy stock", false], ["outbox", "Messages", false], ["payments", "Refunds and cash", true], ["partners", "Pharmacy partners", true], ["riders", "Rider records", true], ["fraud", "Fraud checks", true]];
 export const iso = (t: number) => new Date(t + 5.5 * 3600e3).toISOString().slice(0, 10);
 export const date = (t: number) => new Date(t).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 export const when = (t: number) => `${date(t)}, ${clock(t)}`;
@@ -287,7 +287,7 @@ export function Stock({ role }: { role: string }) {
 }
 
 // ------------------------------------------------------------------ customer messages
-const KIND: Record<string, string> = { update: "Order update", on_the_way: "On the way", delivered: "Delivered", case: "Complaint", refund: "Refund", test: "Test", chat: "Support chat", partner: "Partner" };
+const KIND: Record<string, string> = { update: "Order update", on_the_way: "On the way", delivered: "Delivered", case: "Complaint", refund: "Refund", test: "Test", chat: "Support chat", partner: "Partner", escalation: "Escalation to staff" };
 function Outbox({ role }: { role: string }) {
   const r = useRange(2);
   const [status, setStatus] = useUrlState("status", "all");

@@ -211,7 +211,8 @@ export async function snapshot(me: Staff, cityId?: string) {
   await recordProblems(problems, now);
   const [claims, closed, handovers] = await Promise.all([liveClaims(), closedToday(), recentHandovers(10)]);
   const { escalations } = await import("./escalation");
-  const esc = await escalations(problems, (id) => !!claims[id], settings.escalation, now);
+  const phOfOrder = new Map(rows.map((r) => [r.o.id, r.o.phId]));
+  const esc = await escalations(problems, (id) => !!claims[id], settings, now, (p) => (p.target?.kind === "store" ? p.target.id : p.orderId ? phOfOrder.get(p.orderId) ?? null : null));
   const withEsc = problems.map((p) => ({ ...p, esc: esc[p.id] ?? null }));
   const live = orders.filter((o) => o.status !== "cancelled" && o.stage < 3);
   const delivered = orders.filter((o) => o.stage === 3 && o.status !== "cancelled");
