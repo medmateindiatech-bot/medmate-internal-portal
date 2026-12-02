@@ -223,42 +223,6 @@ export function Board({ snap, open }: { snap: Snap; open: Open }) {
   );
 }
 
-// ------------------------------------------------------------------ S5 · Pharmacies now
-export function Pharmacies({ snap, onDone }: { snap: Snap; onDone: Done }) {
-  const rows = snap.pharmacies.map((ph) => {
-    const mine = snap.orders.filter((o) => o.phId === ph.id || o.via.some((v) => v.id === ph.id));
-    const waiting = mine.filter((o) => o.status !== "cancelled" && o.stage === 0 && !o.rxPending && !o.issue);
-    const packing = mine.filter((o) => o.status !== "cancelled" && o.stage === 1);
-    const confirmed = mine.filter((o) => o.stageAt[1]);
-    const avg = confirmed.length ? confirmed.reduce((s, o) => s + ((o.stageAt[1] ?? o.at) - o.at), 0) / confirmed.length : null;
-    const problems = snap.problems.filter((p) => p.rule === "confirm" && waiting.some((o) => o.id === p.orderId)).length;
-    return { ph, waiting: waiting.length, packing: packing.length, today: mine.length, avg, problems, closed: !!snap.closed[ph.id] };
-  });
-  const toggle = async (id: string, closed: boolean) => { const r = await post({ action: "close_store", phId: id, closed }); onDone(r.ok ? (closed ? "Marked closed for today" : "Reopened") : r.error ?? "Could not save"); };
-  return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-      <table className="w-full text-sm">
-        <thead className="bg-surface-2 text-left text-ink-2"><tr>{["Pharmacy", "Status", "Waiting to confirm", "Packing", "Open or today", "Avg time to confirm", "Not confirming now", ""].map((h) => <th key={h} className="t-caption px-3 py-2 font-bold">{h}</th>)}</tr></thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.ph.id} className="border-t border-line">
-              <td className="px-3 py-2.5"><p className="font-semibold">{r.ph.name}</p><p className="t-caption text-muted">{r.ph.area}</p></td>
-              <td className="px-3">{r.closed ? <Chip tone="red">Closed today</Chip> : r.ph.open ? <Chip tone="green">Open</Chip> : <Chip>Closed</Chip>}<p className="t-micro mt-0.5 text-muted">{r.ph.hours}</p></td>
-              <td className="px-3">{r.waiting}</td>
-              <td className="px-3">{r.packing}</td>
-              <td className="px-3">{r.today}</td>
-              <td className="px-3">{r.avg === null ? "–" : ago(r.avg)}</td>
-              <td className="px-3">{r.problems ? <Chip tone="amber">{r.problems}</Chip> : "0"}</td>
-              <td className="px-3 text-right">{snap.me.canLead && <Button small tone={r.closed ? "secondary" : "ghost"} onClick={() => toggle(r.ph.id, !r.closed)}>{r.closed ? "Reopen" : "Mark closed today"}</Button>}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p className="t-caption border-t border-line px-3 py-2 text-muted">"Mark closed today" is recorded for the team and Partner Success. Until the pharmacy dashboard is live it does not stop the customer app from offering the store.</p>
-    </div>
-  );
-}
-
 // ------------------------------------------------------------------ S6 · Riders now
 // ------------------------------------------------------------------ S7 · Shift handover
 export function Handover({ snap, onDone }: { snap: Snap; onDone: Done }) {

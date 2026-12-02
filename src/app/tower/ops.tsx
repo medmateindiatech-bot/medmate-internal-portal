@@ -267,6 +267,7 @@ function PartnerForm({ ph, name, doc, defaultPct, canEdit, done }: { ph: string;
       <div className="grid gap-3 sm:grid-cols-3">
         {F({ k: "licenceNo", label: "Drug licence no. (Form 20/21)" })}{F({ k: "licenceExpires", label: "Licence valid until", type: "date" })}{F({ k: "gst", label: "GSTIN" })}
         {F({ k: "pharmacist", label: "Registered pharmacist" })}{F({ k: "pharmacistReg", label: "Pharmacist registration no." })}{F({ k: "pharmacistRegExpires", label: "Registration valid until", type: "date" })}
+        {F({ k: "contactName", label: "Contact person (who the tower calls)" })}{F({ k: "contactPhone", label: "Contact phone", type: "tel" })}
         {F({ k: "agreementDate", label: "Agreement signed", type: "date" })}{F({ k: "commissionPct", label: `Commission % (empty = ${defaultPct}%)` })}{F({ k: "bankLast4", label: "Payout account, last 4 digits" })}
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={!canEdit} checked={!!f.bankVerified} onChange={(ev) => setF({ ...f, bankVerified: ev.target.checked })} /> Payout account verified (penny drop or cancelled cheque)</label>
         <label className="flex flex-col gap-1 text-sm sm:col-span-2"><span className="text-ink-2">Notes</span><input disabled={!canEdit} className={field} value={f.notes ?? ""} onChange={(ev) => setF({ ...f, notes: ev.target.value })} /></label>

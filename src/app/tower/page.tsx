@@ -15,7 +15,8 @@ import { RiderHub } from "./riderhub";
 import { MapTab } from "./partners-map";
 import { Customers, SupportChat } from "./customers";
 import { Returns } from "./returns";
-import { Activity, Board, Handover, Pharmacies, Queue } from "./views";
+import { Activity, Board, Handover, Queue } from "./views";
+import { Pharmacies } from "./pharmacies";
 
 
 /**

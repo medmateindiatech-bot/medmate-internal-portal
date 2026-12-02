@@ -26,10 +26,12 @@ const daysTo = (d: string) => (d ? Math.floor((Date.parse(`${d}T23:59:59+05:30`)
 export type PartnerDoc = {
   licenceNo: string; licenceExpires: string; gst: string; pharmacist: string; pharmacistReg: string; pharmacistRegExpires: string;
   agreementDate: string; commissionPct: number | null; bankVerified: boolean; bankLast4: string; notes: string; updatedAt?: number; updatedBy?: string;
+  /** Who the tower calls at the pharmacy, and on which number. */
+  contactName?: string; contactPhone?: string;
 };
 const blankPartner = (ph: string): PartnerDoc => {
   const p = PHARMACIES.find((x) => x.id === ph) as (typeof PHARMACIES)[number] & { licence?: string; pharmacist?: { name: string; reg: string } };
-  return { licenceNo: p?.licence ?? "", licenceExpires: "", gst: "", pharmacist: p?.pharmacist?.name ?? "", pharmacistReg: p?.pharmacist?.reg ?? "", pharmacistRegExpires: "", agreementDate: "", commissionPct: null, bankVerified: false, bankLast4: "", notes: "" };
+  return { licenceNo: p?.licence ?? "", licenceExpires: "", gst: "", pharmacist: p?.pharmacist?.name ?? "", pharmacistReg: p?.pharmacist?.reg ?? "", pharmacistRegExpires: "", agreementDate: "", commissionPct: null, bankVerified: false, bankLast4: "", notes: "", contactName: "", contactPhone: "" };
 };
 export async function partner(ph: string): Promise<PartnerDoc> { return { ...blankPartner(ph), ...((await dbGet<Partial<PartnerDoc>>("partners", `ph:${ph}`)) ?? {}) }; }
 
@@ -57,12 +59,14 @@ export async function savePartner(s: Staff, ph: string, b: Record<string, unknow
   if (gst && !/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gst)) throw new HttpError(400, "That isn't a valid GSTIN (15 characters)");
   const pct = b.commissionPct === "" || b.commissionPct === null || b.commissionPct === undefined ? null : Number(b.commissionPct);
   if (pct !== null && (!Number.isFinite(pct) || pct < 0 || pct > 40)) throw new HttpError(400, "Commission must be 0 to 40 per cent");
+  const phone = clip(b.contactPhone, 16).replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "");
+  if (phone && !/^[6-9]\d{9}$|^0\d{9,10}$/.test(phone)) throw new HttpError(400, "Contact phone: a 10-digit mobile or a landline with its STD code");
   const last4 = clip(b.bankLast4, 4);
   if (last4 && !/^\d{4}$/.test(last4)) throw new HttpError(400, "Only the last 4 digits of the account");
   const d: PartnerDoc = {
     licenceNo: clip(b.licenceNo, 60), licenceExpires: date(b.licenceExpires), gst, pharmacist: clip(b.pharmacist, 60), pharmacistReg: clip(b.pharmacistReg, 30),
     pharmacistRegExpires: date(b.pharmacistRegExpires), agreementDate: date(b.agreementDate), commissionPct: pct, bankVerified: b.bankVerified === true, bankLast4: last4,
-    notes: clip(b.notes, 500), updatedAt: Date.now(), updatedBy: s.name,
+    notes: clip(b.notes, 500), updatedAt: Date.now(), updatedBy: s.name, contactName: clip(b.contactName, 60), contactPhone: phone,
   };
   await dbSet("partners", `ph:${ph}`, d);
   return d;
@@ -102,6 +106,34 @@ export async function scorecards(month: string, defaultPct: number) {
     });
   }
   return out;
+}
+
+/**
+ * Each pharmacy's activity between two times (the Pharmacies tab): orders offered and how it answered, how fast it
+ * confirmed, what was delivered, cancelled or short, sales, ratings from MedMate orders, returns and the last order.
+ */
+export async function pharmacyActivity(from: number, to: number) {
+  const rows = (await orderRows({ placedSince: from })).map((r) => r.data as unknown as Ord).filter((o) => o.at < to);
+  return PHARMACIES.map((p) => {
+    const mine = rows.filter((o) => o.phId === p.id || (o.via ?? "").split(",").includes(p.id) || o.offers?.[p.id]);
+    const offers = mine.map((o) => o.offers?.[p.id]).filter((x): x is NonNullable<typeof x> => !!x);
+    const accepted = offers.filter((x) => x.answer === "accepted");
+    const mins = accepted.filter((x) => x.at).map((x) => (x.at! - x.sentAt) / 60000);
+    const delivered = mine.filter((o) => o.status !== "cancelled" && (o.stage ?? 0) === 3);
+    const ratings = delivered.filter((o) => o.phId === p.id && o.rating).map((o) => o.rating!.stars);
+    return {
+      id: p.id, orders: mine.length, offers: offers.length, accepted: accepted.length,
+      acceptedPct: offers.length ? Math.round((accepted.length / offers.length) * 100) : null,
+      declined: offers.filter((x) => x.answer === "declined").length, missed: offers.filter((x) => x.answer === "timeout").length,
+      confirmMin: mins.length ? Math.round((mins.reduce((a, b) => a + b, 0) / mins.length) * 10) / 10 : null,
+      delivered: delivered.length, cancelled: mine.filter((o) => o.status === "cancelled").length,
+      shorts: mine.filter((o) => o.issue?.kind === "item" && o.issue.ph === p.id).length,
+      sales: delivered.reduce((s, o) => s + (o.lines ?? []).filter((l) => (l.ph ?? o.phId) === p.id).reduce((t, l) => t + (l.price ?? 0) * l.qty, 0), 0),
+      rating: ratings.length ? Math.round((ratings.reduce((a, b) => a + b, 0) / ratings.length) * 10) / 10 : null, ratings: ratings.length,
+      returns: mine.filter((o) => o.phId === p.id && (o as { ret?: unknown }).ret).length,
+      lastOrderAt: mine.length ? Math.max(...mine.map((o) => o.at)) : null,
+    };
+  });
 }
 
 export async function markPayout(s: Staff, month: string, ph: string, b: { ref?: unknown; amount?: unknown }) {

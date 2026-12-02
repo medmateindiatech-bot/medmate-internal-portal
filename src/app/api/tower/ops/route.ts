@@ -5,8 +5,8 @@ import { dispatchBoard, openToAll } from "@/server/dispatch";
 import { applyEta, appliedEta, learnedEta, PARTS } from "@/server/eta";
 import { FLAG_NAMES, fraudFlags, reviewFlag } from "@/server/fraud";
 import { channel, outbox, resend } from "@/server/notify";
-import { earnings, markPayout, partner, riderRecords, saveRider, savePartner, setRiderStatus } from "@/server/partners";
-import { businessCards, syncStores } from "@/server/business";
+import { earnings, markPayout, partner, partnerAlerts, pharmacyActivity, riderRecords, saveRider, savePartner, setRiderStatus } from "@/server/partners";
+import { businessCards, promotedNow, subOf, syncStores } from "@/server/business";
 import { importStock, setOut, stockOf } from "@/server/stock";
 import { logAction } from "@/server/tower/service";
 import { getSettings, setRain } from "@/server/tower/settings";
@@ -61,6 +61,24 @@ export const GET = handle(async (req) => {
   }
   if (view === "outbox") return json({ items: (await outbox({ since: from, status: q.get("status") ?? undefined })).map((m) => ({ ...m, phone: mask(m.phone) })), channel: channel() });
   if (view === "payments") { money(me); return json({ refunds: (await listRefunds({ since: from })).map((r) => ({ ...r, phone: mask(r.phone) })).filter((r) => r.at < to), money: await reconciliation(from, to) }); }
+  if (view === "pharmacy_board") {
+    // The Pharmacies tab: activity in the chosen period plus stock, papers, plan, promotion, dashboard and contact.
+    const act = new Map((await pharmacyActivity(from, to)).map((x) => [x.id, x]));
+    const { closedStores } = await import("@/server/store/service");
+    const paused = new Map((await closedStores()).map((c) => [c.id, c.paused?.reason ?? "Closed today"]));
+    const promoted = await promotedNow();
+    const out = [];
+    for (const p of PHARMACIES) {
+      const d = await partner(p.id), sub = await subOf(p.id), alerts = partnerAlerts(d);
+      out.push({
+        ...act.get(p.id), id: p.id, name: p.name, area: p.area, hours: (p as { hours?: string }).hours ?? "", appRating: p.rating,
+        pharmacist: d.pharmacist, licenceNo: d.licenceNo, contactName: d.contactName ?? "", contactPhone: d.contactPhone ?? "",
+        outOfStock: Object.keys((await stockOf(p.id)).out).length, papers: alerts.length, papersRed: alerts.filter((a) => a.level === "red").length, papersText: alerts.map((a) => a.text),
+        plan: sub.plan, planStatus: sub.status, promoted: promoted.includes(p.id), onDashboard: s.dashboardStores.includes(p.id), pausedReason: paused.get(p.id) ?? null,
+      });
+    }
+    return json({ from, to, items: out });
+  }
   if (view === "partners") {
     money(me);
     const month = q.get("month") ?? new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 7);
