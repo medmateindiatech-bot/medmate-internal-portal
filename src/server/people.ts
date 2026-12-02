@@ -7,6 +7,7 @@ import { notify } from "./notify";
 import { km, payFor } from "./ops-math";
 export { payFor };
 import { riderRecords } from "./partners";
+import { deadlineOf } from "./tower/rules";
 import { loadUser, orderRows, updateUser, usersWhere, type OrderRow } from "./user";
 import type { Settings } from "./tower/settings";
 import type { Staff } from "./tower/staff";
@@ -32,6 +33,8 @@ type RiderDoc = { name: string; phone: string; onDuty: boolean; since?: number; 
 const pt = (a: unknown): Pt | null => { const x = a as { lat?: unknown; lng?: unknown } | null; return x && typeof x.lat === "number" && typeof x.lng === "number" ? { lat: x.lat, lng: x.lng } : null; };
 const riderOf = (o: Ord) => o.rider?.phone ?? o.parcels?.find((p) => p.rider)?.rider?.phone;
 const mins = (o: Ord) => (o.stageAt?.[3] ? Math.round((o.stageAt[3] - o.at) / 60000) : null);
+/** Minutes the customer was promised (the same promise the tower's "on time" uses); null for a scheduled order. */
+const promised = (o: Ord) => { const d = deadlineOf(o as Parameters<typeof deadlineOf>[0], o.phId ? pharmacy(o.phId).eta : 30); return d === null ? null : Math.round((d - o.at) / 60000); };
 
 // ------------------------------------------------------------------ riders
 /** Every rider and what they are doing right now. */
@@ -70,6 +73,37 @@ async function phoneByKey(key: string) {
 }
 
 /** Everything about one rider for a period. */
+/**
+ * Every rider's work between two times (the Riders tab): trips, delivered, cancelled, could not deliver, on time,
+ * average minutes, rating and low ratings, km, pay earned, complaints on their orders and open concerns, plus their
+ * papers, vehicle and joining date. Keyed like the board (last 4 digits).
+ */
+export async function riderPerformance(from: number, to: number, settings: Settings) {
+  const recs = await riderRecords();
+  const rows = (await orderRows({ placedSince: from })).filter((row) => (row.data as unknown as Ord).at < to);
+  const cases = await listCases({});
+  const open = (await concerns()).filter((c) => c.status === "open");
+  return recs.map((r) => {
+    const mine = rows.map((row) => ({ row, o: row.data as unknown as Ord })).filter(({ o }) => riderOf(o) === r.phone);
+    const delivered = mine.filter(({ o }) => o.stage === 3 && o.status !== "cancelled");
+    const withEta = delivered.filter(({ o }) => promised(o) !== null && mins(o) !== null);
+    const ratings = delivered.map(({ o }) => o.rating?.stars).filter((x): x is number => !!x);
+    const trips = delivered.map(({ row, o }) => { const d = pt(row.addr); return { day: ymd(o.stageAt?.[3] ?? o.at), km: d && o.phId ? Math.round(km(pharmacy(o.phId), d) * 10) / 10 : null }; });
+    return {
+      key: r.phone.slice(-4), name: r.name || "(no name)", assigned: mine.length, delivered: delivered.length,
+      cancelled: mine.filter(({ o }) => o.status === "cancelled").length, failed: mine.filter(({ o }) => !!o.failNote).length,
+      onTimePct: withEta.length ? Math.round((withEta.filter(({ o }) => mins(o)! <= promised(o)!).length / withEta.length) * 100) : null,
+      avgMin: delivered.length ? Math.round(delivered.reduce((t, { o }) => t + (mins(o) ?? 0), 0) / delivered.length) : null,
+      rating: ratings.length ? Math.round((ratings.reduce((a, b) => a + b, 0) / ratings.length) * 10) / 10 : null, ratings: ratings.length,
+      lowRatings: ratings.filter((x) => x <= 2).length, km: Math.round(trips.reduce((t, x) => t + (x.km ?? 0), 0) * 10) / 10,
+      pay: payFor(trips, settings.riderPay).total,
+      complaints: cases.filter((c) => c.orderId && c.at >= from && c.at < to && mine.some(({ o }) => o.id === c.orderId)).length,
+      concernsOpen: open.filter((c) => c.phone === r.phone).length,
+      vehicleNo: r.vehicleNo, joined: r.joined, papers: r.alerts.map((x) => x.text), papersRed: r.alerts.filter((x) => x.level === "red").length,
+    };
+  });
+}
+
 export async function riderProfile(key: string, from: number, to: number, settings: Settings, full: boolean) {
   const r = await phoneByKey(key);
   const doc = await dbGet<RiderDoc>("riders", r.phone);
@@ -80,8 +114,8 @@ export async function riderProfile(key: string, from: number, to: number, settin
   const tripKm = (row: OrderRow, o: Ord) => { const d = pt(row.addr); return d && o.phId ? Math.round(km(pharmacy(o.phId), d) * 10) / 10 : null; };
   const trips = delivered.map(({ row, o }) => ({ day: ymd(o.stageAt?.[3] ?? o.at), km: tripKm(row, o) }));
   const pay = payFor(trips, settings.riderPay);
-  const onTime = delivered.filter(({ o }) => o.eta && mins(o) !== null && mins(o)! <= o.eta).length;
-  const withEta = delivered.filter(({ o }) => o.eta && mins(o) !== null).length;
+  const onTime = delivered.filter(({ o }) => promised(o) !== null && mins(o) !== null && mins(o)! <= promised(o)!).length;
+  const withEta = delivered.filter(({ o }) => promised(o) !== null && mins(o) !== null).length;
   const ratings = delivered.map(({ o }) => o.rating?.stars).filter((x): x is number => !!x);
   // Cash: all time, so the balance is right whatever period is shown.
   const collectedAll = mine.filter(({ o }) => o.cash?.by?.phone === r.phone).reduce((s, { o }) => s + (Number(o.cash?.amount) || 0), 0);
@@ -114,7 +148,7 @@ export async function riderProfile(key: string, from: number, to: number, settin
     history: inRange.sort((a, b) => b.o.at - a.o.at).slice(0, 200).map(({ row, o }) => ({
       id: o.id, at: o.at, pharmacy: pharmacy(o.phId ?? "").name, area: (row.addr as { line?: string } | null)?.line?.split(",").slice(-2).join(",").trim() ?? "",
       status: o.status === "cancelled" ? "Cancelled" : o.stage === 3 ? "Delivered" : o.failNote ? "Could not deliver" : ["Placed", "Packing", "On the way"][o.stage ?? 0],
-      minutes: mins(o), promised: o.eta ?? null, km: tripKm(row, o), cash: o.cash?.by?.phone === r.phone ? o.cash.amount : 0, stars: o.rating?.stars ?? null, note: o.failNote ?? null,
+      minutes: mins(o), promised: promised(o), km: tripKm(row, o), cash: o.cash?.by?.phone === r.phone ? o.cash.amount : 0, stars: o.rating?.stars ?? null, note: o.failNote ?? null,
     })),
     complaints: { cases: cases.map((c) => ({ id: c.id, at: c.at, orderId: c.orderId, kind: CASE_KINDS[c.kind], text: c.text, status: c.status })), lowRatings },
     support: (await concerns(r.phone)).map((c) => ({ id: c.id, at: c.at, kind: CONCERN_KINDS[c.kind], text: c.text, status: c.status, dueAt: c.dueAt, reply: c.reply, closedBy: c.closedBy })),

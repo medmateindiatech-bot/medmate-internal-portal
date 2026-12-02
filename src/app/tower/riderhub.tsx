@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ago, Button, Chip, clock, field, inr, post, type Snap } from "./kit";
 import { Alerts, Box, date, Err, iso, Table, useRange, when } from "./ops";
+import { DataTable, FilterBar, Pills, Search, Toggle, textMatch, type Col } from "./grid";
 
 /**
  * Riders tab (tower): live duty, cash held and hand-ins, orders waiting for a rider; who is delivering, going to a pickup, free, off duty or suspended right now; and for each rider a
@@ -28,50 +29,119 @@ const STATUS: Record<string, [string, "green" | "amber" | "plain" | "red" | "for
 
 type Live = { snap: Snap; open: (id: string) => void; onDone: (msg: string) => void };
 
+type Period = "today" | "7" | "30";
+type Row = Any & { lv?: Snap["riders"][number]; phone?: string; perf?: Any };
+
 export function RiderHub({ role, live }: { role: string; live: Live }) {
   const { d, err, reload } = usePeople("view=riders", 15000);
+  const { snap } = live;
+  const [period, setPeriod] = useState<Period>("today");
+  const days = period === "today" ? 0 : Number(period) - 1;
+  const perf = usePeople(`view=rider_perf&from=${iso(snap.now - days * 864e5)}&to=${iso(snap.now)}`, 60000);
   const [filter, setFilter] = useState("all");
   const [q, setQ] = useState("");
+  const [f, setF] = useState({ sos: false, over: false, cash: false, papers: false, lost: false, concerns: false, low: false, noApp: false, idle: false, noVehicle: false });
   const [open, setOpen] = useState<string | null>(null);
   const [dep, setDep] = useState<Record<string, string>>({});
-  const { snap } = live;
   const waiting = snap.orders.filter((o) => o.status !== "cancelled" && o.stage === 1 && !o.rider && !o.parcels.some((g) => g.rider));
   const freeNow = snap.riders.filter((r) => r.onDuty && !r.onTrip).length;
-  if (!d) return <Err e={err} />;
   // Live duty, cash and SOS come from the tower snapshot (every few seconds); match by name and last 4 digits.
   const liveOf = (r: Any) => snap.riders.find((x) => x.phone.slice(-4) === r.key && x.name === r.name) ?? snap.riders.find((x) => x.phone.slice(-4) === r.key);
   // Riders who never opened the rider app have no duty record; their number is still on today's orders.
   const phoneOf = (r: Any) => liveOf(r)?.phone ?? snap.orders.flatMap((o) => [o.rider, ...o.parcels.map((g) => g.rider)]).find((x) => x && x.phone.slice(-4) === r.key && x.name === r.name)?.phone;
+  const rows: Row[] = useMemo(() => !d ? [] : d.riders.map((r: Any) => ({ ...r, lv: liveOf(r), phone: phoneOf(r), perf: (perf.d?.items ?? []).find((p: Any) => p.key === r.key && p.name === r.name) ?? (perf.d?.items ?? []).find((p: Any) => p.key === r.key) })), [d, perf.d, snap]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d) return <Err e={err} />;
   const deposit = async (phone: string) => {
     const x = await post({ action: "cash_deposit", phone, amount: Number(dep[phone] || 0) });
     if (x.ok) { setDep({ ...dep, [phone]: "" }); reload(); }
     live.onDone(x.ok ? "Cash deposit recorded" : x.error ?? "Could not save");
   };
-  const list = d.riders.filter((r: Any) => (filter === "all" || r.status === filter || (filter === "active" && ["delivering", "pickup", "free"].includes(r.status))) && (!q || r.name.toLowerCase().includes(q.toLowerCase()) || r.key.includes(q)));
+  const busy = (r: Row) => ["delivering", "pickup"].includes(r.status);
+  const lost = (r: Row) => (busy(r) || r.status === "free") && (r.seenMinAgo === null || r.seenMinAgo > 5 || !r.located);
+  const test: Record<keyof typeof f, (r: Row) => boolean> = {
+    sos: (r) => !!r.sos, over: (r) => !!r.lv?.over, cash: (r) => (r.lv?.cash ?? 0) > 0, papers: (r) => r.alerts > 0, lost,
+    concerns: (r) => (r.perf?.concernsOpen ?? 0) > 0, low: (r) => (r.perf?.lowRatings ?? 0) + (r.perf?.complaints ?? 0) > 0, noApp: (r) => !r.lv, idle: (r) => r.status === "free" && r.deliveredToday === 0, noVehicle: (r) => !!r.perf && !r.perf.vehicleNo,
+  };
+  const inStatus = (r: Row) => filter === "all" || r.status === filter || (filter === "active" && ["delivering", "pickup", "free"].includes(r.status));
+  const shown = rows.filter((r) => inStatus(r)
+    && (Object.keys(f) as (keyof typeof f)[]).every((k) => !f[k] || test[k](r))
+    && textMatch(q, r.name, r.key, r.perf?.vehicleNo, ...r.trips.map((t: Any) => `#${t.id} ${t.pharmacy}`)));
+  const n = (k: keyof typeof f) => rows.filter(test[k]).length;
+  const P = (r: Row, k: string) => (r.perf ? r.perf[k] : null);
+  const label = { today: "today", "7": "last 7 days", "30": "last 30 days" }[period];
+  const sum = (k: string) => rows.reduce((t, r) => t + (Number(P(r, k)) || 0), 0);
+  const rated = rows.filter((r) => P(r, "rating") !== null && P(r, "ratings"));
+  const avgRating = rated.length ? Math.round((rated.reduce((t, r) => t + P(r, "rating") * P(r, "ratings"), 0) / rated.reduce((t, r) => t + P(r, "ratings"), 0)) * 10) / 10 : null;
+  const timed = rows.filter((r) => P(r, "onTimePct") !== null);
+  const onTime = timed.length ? Math.round(timed.reduce((t, r) => t + P(r, "onTimePct") * P(r, "delivered"), 0) / Math.max(1, timed.reduce((t, r) => t + P(r, "delivered"), 0))) : null;
+  const cashOut = snap.riders.reduce((t, r) => t + (r.cash ?? 0), 0);
+  const states = (Object.keys(f) as (keyof typeof f)[]).filter((k) => f[k]);
+  const pct = (v: number | null) => (v === null ? "–" : `${v}%`);
+  const cols: Col<Row>[] = [
+    { key: "name", label: "Rider", sort: (r) => r.name, render: (r) => <b>{r.name}{r.sos && <span className="ml-1"><Chip tone="red">SOS {clock(r.sos)}</Chip></span>}</b> },
+    { key: "phone", label: "Phone", sort: (r) => r.key, csv: (r) => r.phoneMasked, render: (r) => <span className="whitespace-nowrap">{r.phoneMasked}{r.phone && snap.me.canAct && <a className="t-caption ml-1.5 font-semibold text-green-700" href={`tel:+91${r.phone}`}>Call</a>}</span> },
+    { key: "status", label: "Now", sort: (r) => ["delivering", "pickup", "free", "off", "suspended"].indexOf(r.status), csv: (r) => STATUS[r.status][0], render: (r) => <span><Chip tone={STATUS[r.status][1]}>{STATUS[r.status][0]}{r.onDutySince ? ` · since ${clock(r.onDutySince)}` : ""}</Chip>{!r.lv && <span className="t-caption block text-muted">No rider app</span>}</span> },
+    { key: "trips", label: "Trips in hand", sort: (r) => r.trips.length, csv: (r) => r.trips.map((t: Any) => `#${t.id}`).join(" "), render: (r) => r.trips.length ? <span>{r.trips.map((t: Any) => <span key={t.id} className="block whitespace-nowrap"><button type="button" onClick={() => live.open(t.id)} className="font-semibold text-green-700 underline">#{t.id}</button> <span className="t-caption text-ink-2">{t.stage === 2 ? "on the way" : "pickup"} · {t.pharmacy}{t.cash ? ` · cash ${inr(t.cash)}` : ""}</span></span>)}</span> : "–" },
+    { key: "seen", label: "Last seen", sort: (r) => r.seenMinAgo ?? null, render: (r) => r.seenMinAgo === null ? "–" : <span className={r.seenMinAgo > 5 && busy(r) ? "font-semibold text-red" : ""}>{r.seenMinAgo} min ago{!r.located ? " · no location" : ""}</span> },
+    { key: "cash", label: "Cash held", sort: (r) => r.lv?.cash ?? 0, render: (r) => r.lv?.cash ? <div className="space-y-1"><span className={r.lv.over ? "font-bold text-red" : ""}>{inr(r.lv.cash)}{r.lv.over ? " · over limit" : ""}</span>{snap.me.canAct && <div className="flex gap-1"><input className={`${field} h-8 w-20`} inputMode="numeric" placeholder="₹" value={dep[r.lv.phone] ?? ""} onChange={(e) => setDep({ ...dep, [r.lv!.phone]: e.target.value.replace(/\D/g, "").slice(0, 6) })} aria-label={`Cash ${r.name} handed in`} /><Button small tone="secondary" disabled={!Number(dep[r.lv.phone])} onClick={() => deposit(r.lv!.phone)}>Handed in</Button></div>}</div> : "–" },
+    { key: "today", label: "Delivered today", sort: (r) => r.deliveredToday, render: (r) => r.deliveredToday },
+    { key: "earned", label: "Earned today", sort: (r) => r.earnedToday, render: (r) => inr(r.earnedToday) },
+    { key: "assigned", label: `Trips given (${label})`, sort: (r) => P(r, "assigned"), render: (r) => P(r, "assigned") ?? "–" },
+    { key: "delivered", label: "Delivered", sort: (r) => P(r, "delivered"), render: (r) => P(r, "delivered") ?? "–" },
+    { key: "cancelled", label: "Cancelled", sort: (r) => P(r, "cancelled"), render: (r) => P(r, "cancelled") ? <span className="text-red">{P(r, "cancelled")}</span> : P(r, "cancelled") ?? "–" },
+    { key: "failed", label: "Could not deliver", sort: (r) => P(r, "failed"), render: (r) => P(r, "failed") ? <span className="text-red">{P(r, "failed")}</span> : P(r, "failed") ?? "–" },
+    { key: "ontime", label: "On time", sort: (r) => P(r, "onTimePct"), render: (r) => <span className={P(r, "onTimePct") !== null && P(r, "onTimePct") < 80 ? "font-semibold text-red" : ""}>{pct(P(r, "onTimePct"))}</span> },
+    { key: "avg", label: "Avg delivery", sort: (r) => P(r, "avgMin"), render: (r) => P(r, "avgMin") === null || P(r, "avgMin") === undefined ? "–" : `${P(r, "avgMin")} min` },
+    { key: "rating", label: "Rating", sort: (r) => P(r, "rating"), csv: (r) => P(r, "rating") ?? "", render: (r) => P(r, "rating") ? <span>{P(r, "rating")}★ <span className="t-caption text-muted">({P(r, "ratings")})</span>{P(r, "lowRatings") > 0 && <span className="t-caption block text-red">{P(r, "lowRatings")} low (1–2★)</span>}</span> : "–" },
+    { key: "km", label: "Distance", sort: (r) => P(r, "km"), render: (r) => P(r, "km") ? `${P(r, "km")} km` : "–" },
+    { key: "pay", label: "Pay earned", sort: (r) => P(r, "pay"), render: (r) => r.perf ? inr(P(r, "pay")) : "–" },
+    { key: "complaints", label: "Complaints", sort: (r) => P(r, "complaints"), render: (r) => P(r, "complaints") ? <Chip tone="amber">{P(r, "complaints")}</Chip> : P(r, "complaints") ?? "–" },
+    { key: "concerns", label: "Their open concerns", sort: (r) => P(r, "concernsOpen"), render: (r) => P(r, "concernsOpen") ? <Chip tone="amber">{P(r, "concernsOpen")} open</Chip> : P(r, "concernsOpen") ?? "–" },
+    { key: "papers", label: "Papers", sort: (r) => r.alerts, csv: (r) => (r.perf?.papers ?? []).join("; ") || "OK", render: (r) => r.alerts ? <span title={(r.perf?.papers ?? []).join("\n")}><Chip tone={P(r, "papersRed") ? "red" : "amber"}>{r.alerts} to check</Chip>{(r.perf?.papers ?? []).slice(0, 2).map((t: string) => <span key={t} className="t-micro block text-ink-2">{t}</span>)}</span> : <Chip tone="green">OK</Chip> },
+    { key: "vehicle", label: "Vehicle", sort: (r) => P(r, "vehicleNo") || null, render: (r) => P(r, "vehicleNo") || "–" },
+    { key: "joined", label: "Joined", sort: (r) => P(r, "joined") || null, render: (r) => P(r, "joined") || "–" },
+    { key: "open", label: "", render: (r) => <Button small tone="ghost" onClick={() => setOpen(open === r.key ? null : r.key)}>{open === r.key ? "Close" : "Profile"}</Button> },
+  ];
+  const tiles: [string, string | number, boolean?][] = [
+    ["On duty now", d.counts.delivering + d.counts.pickup + d.counts.free],
+    ["Orders waiting for a rider", waiting.length, waiting.length > 0 && freeNow === 0],
+    ["Cash with riders", inr(cashOut), snap.riders.some((r) => r.over)],
+    ["SOS", n("sos"), n("sos") > 0],
+    [`Delivered (${label})`, sum("delivered")],
+    [`On time (${label})`, pct(onTime), onTime !== null && onTime < 80],
+    [`Rating (${label})`, avgRating === null ? "–" : `${avgRating}★`],
+    [`Could not deliver (${label})`, sum("failed"), sum("failed") > 0],
+    [`Rider pay (${label})`, inr(sum("pay"))],
+    ["Papers to check", n("papers"), n("papers") > 0],
+    ["Open concerns", sum("concernsOpen"), sum("concernsOpen") > 0],
+  ];
+  const active = filter !== "all" || !!q || states.length > 0;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2">
-        {[["all", "All riders", d.counts.total], ["active", "Active now", d.counts.delivering + d.counts.pickup + d.counts.free], ["delivering", "Delivering now", d.counts.delivering], ["pickup", "Going to pickup", d.counts.pickup], ["free", "On duty, free", d.counts.free], ["off", "Off duty", d.counts.off], ["suspended", "Suspended", d.counts.suspended]].map(([k, t, n]) => (
-          <button key={k} type="button" onClick={() => setFilter(String(k))} className={`rounded-xl px-3 py-2 text-left ${filter === k ? "bg-forest text-white" : "bg-surface ring-1 ring-line"}`}><span className="block text-xs opacity-80">{t}</span><b className="text-lg">{n}</b></button>
+        {[["all", "All riders", d.counts.total], ["active", "Active now", d.counts.delivering + d.counts.pickup + d.counts.free], ["delivering", "Delivering now", d.counts.delivering], ["pickup", "Going to pickup", d.counts.pickup], ["free", "On duty, free", d.counts.free], ["off", "Off duty", d.counts.off], ["suspended", "Suspended", d.counts.suspended]].map(([k, t, c]) => (
+          <button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(String(k))} className={`rounded-xl px-3 py-2 text-left ${filter === k ? "bg-forest text-white" : "bg-surface ring-1 ring-line"}`}><span className="block text-xs opacity-80">{t}</span><b className="text-lg">{c}</b></button>
         ))}
       </div>
       <Box title={`Waiting for a rider · ${waiting.length}`} note={`${freeNow} on duty and free right now.`}>
-        {waiting.length === 0 ? <p className="t-caption text-muted">Every packed order has a rider.</p> : <div className="flex flex-wrap gap-1.5">{waiting.map((o) => <button key={o.id} type="button" onClick={() => live.open(o.id)} className="rounded-lg bg-surface-2 px-3 py-1.5 text-left text-sm hover:bg-mint-50">#{o.id} · {o.phName} <span className="t-caption text-muted">· {ago(snap.now - (o.stageAt[1] ?? o.at))}</span></button>)}</div>}
+        {waiting.length === 0 ? <p className="t-caption text-muted">Every packed order has a rider.</p> : <div className="flex flex-wrap gap-1.5">{[...waiting].sort((a, b) => (a.stageAt[1] ?? a.at) - (b.stageAt[1] ?? b.at)).map((o) => <button key={o.id} type="button" onClick={() => live.open(o.id)} className="rounded-lg bg-surface-2 px-3 py-1.5 text-left text-sm hover:bg-mint-50">#{o.id} · {o.phName}{o.speed === "express" ? " · Express" : ""}{o.pay === "cod" ? ` · cash ${inr(o.total)}` : ""} <span className="t-caption text-muted">· packed {ago(snap.now - (o.stageAt[1] ?? o.at))}</span></button>)}</div>}
       </Box>
-      <Box title="Riders" right={<input className={`${field} h-8 w-48`} placeholder="Name or last 4 digits" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search riders" />} note={`Refreshes every 15 seconds. Open a rider for their profile, trips, money, complaints and concerns. Cash orders stop being offered to a rider holding more than ${inr(snap.riderCashLimit)} until they hand it in.`}>
-        {list.length === 0 ? <p className="t-caption text-muted">No riders here.</p> : <Table head={["Rider", "Phone", "Now", "Trips in hand", "Last seen", "Delivered today", "Earned today", "Cash held", "Papers", ""]} rows={list.map((r: Any) => {
-          const lv = liveOf(r);
-          return [
-          <b key="n">{r.name}{r.sos && <span className="ml-1"><Chip tone="red">SOS {clock(r.sos)}</Chip></span>}</b>,
-          <span key="p">{r.phoneMasked}{phoneOf(r) && snap.me.canAct && <a className="t-caption ml-1.5 font-semibold text-green-700" href={`tel:+91${phoneOf(r)}`}>Call</a>}</span>,
-          <span key="s"><Chip tone={STATUS[r.status][1]}>{STATUS[r.status][0]}{r.onDutySince ? ` · since ${clock(r.onDutySince)}` : ""}</Chip>{!lv && <span className="t-caption block text-muted">No rider app</span>}</span>,
-          r.trips.length ? <span key="t">{r.trips.map((t: Any) => <span key={t.id} className="block"><button type="button" onClick={() => live.open(t.id)} className="font-semibold text-green-700 underline">#{t.id}</button> <span className="t-caption text-ink-2">{t.stage === 2 ? "on the way" : "pickup"} · {t.pharmacy}{t.cash ? ` · cash ${inr(t.cash)}` : ""}</span></span>)}</span> : "–",
-          r.seenMinAgo === null ? "–" : <span key="seen" className={r.seenMinAgo > 5 && ["delivering", "pickup"].includes(r.status) ? "font-semibold text-red" : ""}>{r.seenMinAgo} min ago{!r.located ? " · no location" : ""}</span>,
-          r.deliveredToday, inr(r.earnedToday),
-          lv?.cash ? <div key="c" className="space-y-1"><span className={lv.over ? "font-bold text-red" : ""}>{inr(lv.cash)}{lv.over ? " · over limit" : ""}</span>{snap.me.canAct && <div className="flex gap-1"><input className={`${field} h-8 w-20`} inputMode="numeric" placeholder="₹" value={dep[lv.phone] ?? ""} onChange={(e) => setDep({ ...dep, [lv.phone]: e.target.value.replace(/\D/g, "").slice(0, 6) })} aria-label={`Cash ${r.name} handed in`} /><Button small tone="secondary" disabled={!Number(dep[lv.phone])} onClick={() => deposit(lv.phone)}>Handed in</Button></div>}</div> : "–",
-          r.alerts ? <Chip key="a" tone="amber">{r.alerts} to check</Chip> : <Chip key="a" tone="green">OK</Chip>,
-          <Button key="o" small tone="ghost" onClick={() => setOpen(open === r.key ? null : r.key)}>{open === r.key ? "Close" : "Profile"}</Button>];
-        })} />}
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+        {tiles.map(([k, v, warn]) => <div key={k} className={`rounded-xl px-3 py-2 ${warn ? "bg-gold-100 ring-1 ring-gold" : "bg-surface ring-1 ring-line"}`}><dt className="t-caption text-muted">{k}</dt><dd className="text-lg font-bold">{v}</dd></div>)}
+      </dl>
+      <Box title={`Riders · ${shown.length} of ${rows.length}`} right={<Pills<Period> label="Period" value={period} set={setPeriod} options={[["today", "Today"], ["7", "Last 7 days"], ["30", "Last 30 days"]]} />}
+        note={`Now, cash, trips in hand and today's figures refresh every 15 seconds; trips given to pay cover ${label} (every minute). Cash orders stop being offered to a rider holding more than ${inr(snap.riderCashLimit)} until they hand it in. Open a rider for their profile, every trip, money, complaints and concerns.`}>
+        <div className="mb-3 space-y-2">
+          <FilterBar active={active} clear={() => { setFilter("all"); setQ(""); setF({ sos: false, over: false, cash: false, papers: false, lost: false, concerns: false, low: false, noApp: false, idle: false, noVehicle: false }); }}>
+            <Search value={q} set={setQ} placeholder="Name, last 4 digits, vehicle, order" />
+          </FilterBar>
+          <div className="flex flex-wrap gap-1.5">
+            {([["sos", "SOS"], ["over", "Cash over limit"], ["cash", "Holding cash"], ["papers", "Papers to check"], ["lost", "Not seen 5+ min or no location"], ["concerns", "Open concerns"], ["low", "Low ratings or complaints"], ["idle", "Free, no delivery today"], ["noApp", "No rider app"], ["noVehicle", "No vehicle on record"]] as [keyof typeof f, string][]).map(([k, t]) => <Toggle key={k} on={f[k]} set={(v) => setF({ ...f, [k]: v })}>{t} ({n(k)})</Toggle>)}
+          </div>
+          <Err e={perf.err} />
+        </div>
+        <DataTable rows={shown} cols={cols} rowKey={(r) => `${r.key}-${r.name}`} initialSort={["status", "asc"]} csvName={`riders-${period}`} empty="No rider matches these filters."
+          rowClass={(r) => (r.sos ? "bg-red/5" : r.lv?.over ? "bg-gold-100/40" : "")} />
       </Box>
       {open && <RiderProfile key={open} riderKey={open} role={role} />}
     </div>

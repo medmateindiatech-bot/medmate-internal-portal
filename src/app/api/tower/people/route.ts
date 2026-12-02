@@ -2,7 +2,7 @@ import { handle, HttpError, json, readJson } from "@/server/http";
 import { resolveConcern } from "@/server/compliance";
 import { inbox, QUICK_REPLIES, setThread, staffSays, threadFor } from "@/server/chat";
 import { openCase } from "@/server/cases";
-import { customerList, customerNote, customerProfile, recordPay, riderBoard, riderProfile, walletCredit } from "@/server/people";
+import { customerList, customerNote, customerProfile, recordPay, riderBoard, riderPerformance, riderProfile, walletCredit } from "@/server/people";
 import { logAction } from "@/server/tower/service";
 import { getSettings } from "@/server/tower/settings";
 import { requireStaff } from "@/server/tower/staff";
@@ -22,6 +22,7 @@ export const GET = handle(async (req) => {
   const to = day(q.get("to"), true, Date.now()), from = day(q.get("from"), false, to - 30 * 864e5);
   const reveal = q.get("reveal") === "1" && (me.role === "lead" || me.role === "manager");
   if (view === "riders") return json({ ...(await riderBoard(s)), rates: s.riderPay });
+  if (view === "rider_perf") return json({ from, to, items: await riderPerformance(from, to, s) });
   if (view === "rider") {
     if (me.role === "agent" && reveal) throw new HttpError(403, "Not allowed");
     const p = await riderProfile(q.get("key") ?? "", from, to, s, reveal);
