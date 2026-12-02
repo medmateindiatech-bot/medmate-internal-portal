@@ -195,6 +195,8 @@ export const POST = handle(async (req) => {
     }
     case "resend": {
       if (me.role !== "manager" && me.role !== "lead") throw new HttpError(403, "A shift lead or city manager resends messages");
+      // Demo messages are samples to look at; resending one would send it for real if the site has a sender.
+      if (str("id", 40).includes("DEMO")) throw new HttpError(400, "This is a demo message, so it is never sent");
       const m = await resend(str("id", 40), me.name);
       if (!m) throw new HttpError(404, "Message not found");
       return json({ ok: true, status: m.status });

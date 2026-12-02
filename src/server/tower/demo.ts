@@ -74,3 +74,26 @@ export async function seedTowerDemo(onTestSite = false) {
   for (const prefix of ["miss:", "closed:", "pause:"]) for (const k of await dbList("tower", prefix)) await dbDel("tower", k);
   return { phone: DEMO_PHONE, ref: keyOf(DEMO_PHONE), orders: orders.length };
 }
+
+/** Demo data is allowed locally and on a test site (MM_DEMO_DATA=1), never on the live site. */
+export const demoSite = () => !(process.env.NETLIFY || process.env.NODE_ENV === "production") || process.env.MM_DEMO_DATA === "1";
+
+/**
+ * Everything at once, so every tab has something to show: the live orders above, 30 days of order history
+ * (reports, customers, riders, payments, returns), the business side (offers, promotions, plans, sales pipeline)
+ * and desk work (cases, chats, handovers, messages, compliance, team views, activity). Each part resets its own
+ * demo items when run again. Callers check `demoSite()` first.
+ */
+export async function seedDemo() {
+  const now = Date.now();
+  const { seedDemoHistory } = await import("./demo-history");
+  const { seedDemoBusiness } = await import("./demo-business");
+  const { seedDemoDesk } = await import("./demo-desk");
+  const history = await seedDemoHistory(now);
+  const live = await seedTowerDemo(true);
+  const business = await seedDemoBusiness(now);
+  const desk = await seedDemoDesk(now);
+  const counts: Record<string, number> = { "live orders": live.orders, ...history, ...business, ...desk };
+  const summary = Object.entries(counts).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(", ");
+  return { phone: live.phone, orders: live.orders, counts, summary };
+}

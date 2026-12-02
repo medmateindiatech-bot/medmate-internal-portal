@@ -121,7 +121,12 @@ Riders sign in with their own ID and PIN (`RIDER_STAFF`; locally `rider-imran/99
 
 ## Demo data and tests
 
-- `node scripts/seed-tower-demo.mjs` (with `npm run dev` running) resets a demo customer (+91 9000000777) whose orders show every problem type, a pending prescription and a return. Local only.
+- **Demo data for every tab:** `node scripts/seed-tower-demo.mjs` (with `npm run dev` running), or Settings → Demo data → "Load demo data" (a city manager, locally or on a test site with `MM_DEMO_DATA=1`; never on the live site). It fills every screen, with times moved to now:
+  - live orders: a demo customer (+91 9000000777) whose 15 orders show every problem type, a pending prescription and a return (`demo.ts`);
+  - 60 days of history: 8 customers (+91 9000000701–708), about 470 finished orders over every pharmacy, rider, speed and payment, cancellations with every reason, returns in every state, refunds, cold-chain logs, the H1 register, batch numbers, fraud flags, rider shifts, pay runs and papers (`demo-history.ts`), so Reports, Customers, Riders, Payments and comparisons have numbers;
+  - business: offers, promotions, plans and bills in every state, 13 sales leads (one in each stage), hospitals and clinics, pharmacy papers, stock-outs and a paused pharmacy (`demo-business.ts`);
+  - desk work: complaints of every kind, support chats, shift handovers, messages of every kind (stored only, never sent; Resend refuses them), privacy requests, data breaches, rider concerns, recall batch `DOLO650-DEMO26`, 5 team views and a few days of activity (`demo-desk.ts`).
+  Reloading resets only the demo items (ids with `DEMO`, `NM-TD`, `NM-TH`, or marked `demo: true`); real records are never overwritten. Loads are logged ("Demo data") and refused within 30 seconds of the last one.
 - `npm test` runs the rule, message, schedule, barcode, cold-chain, dispatch, delivery-time, substitute, promotion, onboarding and rider-pay tests.
 - Locally the Rx desk has `rx-pharmacist/7777` (can decide) and `rx-desk/8888` (view only). Demo order NM-TD0015 carries an H1 antibiotic: verify its prescription, accept and pack it at Sri Sai (`ss-pharmacist/5555`) and it appears in the H1 register.
 

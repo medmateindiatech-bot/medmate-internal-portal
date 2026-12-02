@@ -9,7 +9,7 @@ import { Err, iso } from "./ops";
 
 type Staff = { id: string; name: string; role: string; roleName: string };
 type Ph = { id: string; name: string; area: string };
-type Data = { settings: Settings; defaults: Settings; canEdit: boolean; staff: Staff[]; pharmacies: Ph[]; demoAvailable?: boolean };
+type Data = { settings: Settings; defaults: Settings; canEdit: boolean; staff: Staff[]; pharmacies: Ph[]; demo?: { last: { at: number; by: string } | null } | null };
 type Version = { key: string; at: number; by: string; name: string; role: string; changes: Change[]; note?: string };
 const STRUCTURE = new Set(["Cities and zones", "Pharmacies on the dashboard", "Who works where"]);
 const when = (t: number) => new Date(t).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
@@ -121,10 +121,14 @@ export function SettingsView({ onDone }: { onDone: (msg: string) => void }) {
         <Pills label="Show" value={mode} set={setMode} options={[["settings", "Settings"], ["history", "Change history", recent.d?.length]]} />
         {ro && <p className="t-caption rounded-lg bg-surface-2 px-3 py-1.5 text-ink-2">Only a city manager can change settings. You can see what is set and its history.</p>}
       </div>
-      {d.demoAvailable && (
+      {d.demo && (
         <section className="flex flex-wrap items-center gap-3 rounded-2xl border-2 border-gold bg-gold-50 p-4">
-          <div className="min-w-0 flex-1"><p className="t-title">Test site: load demo orders</p><p className="t-caption text-ink-2">Adds a demo customer (+91 9000000777) with 15 orders showing every problem type, so each action can be tried. Works once on this site. Never shown on the live site.</p></div>
-          <Button disabled={busy} onClick={async () => { setBusy(true); const r = await fetch("/api/tower/demo", { method: "POST" }).catch(() => null); const x = (await r?.json().catch(() => ({}))) as { error?: string; orders?: number }; setBusy(false); if (r?.ok) { onDone(`Loaded ${x.orders} demo orders`); void load(); } else setErr(x?.error ?? "Could not load demo orders"); }}>Load demo orders</Button>
+          <div className="min-w-0 flex-1">
+            <p className="t-title">Demo data</p>
+            <p className="t-caption text-ink-2">Fills every tab with sample customers, orders, riders, cases, chats, offers, plans, leads and compliance records, with times moved to now, so each screen and action can be tried. Reload any time to reset the demo items; real data is never touched. Only on a test site or a local copy, never on the live site.</p>
+            {d.demo.last && <p className="t-caption mt-1 text-ink-2">Last loaded {new Date(d.demo.last.at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} by {d.demo.last.by}</p>}
+          </div>
+          <Button disabled={busy} onClick={async () => { setBusy(true); const r = await fetch("/api/tower/demo", { method: "POST" }).catch(() => null); const x = (await r?.json().catch(() => ({}))) as { error?: string; summary?: string }; setBusy(false); if (r?.ok) { onDone(`Demo data loaded: ${x.summary}`); void load(); } else setErr(x?.error ?? "Could not load demo data"); }}>{d.demo.last ? "Reload demo data" : "Load demo data"}</Button>
         </section>
       )}
 
