@@ -6,7 +6,7 @@ import { applyEta, appliedEta, learnedEta, PARTS } from "@/server/eta";
 import { FLAG_NAMES, fraudFlags, reviewFlag } from "@/server/fraud";
 import { channel, outbox, resend } from "@/server/notify";
 import { earnings, markPayout, partner, riderRecords, saveRider, savePartner, setRiderStatus } from "@/server/partners";
-import { businessCards } from "@/server/business";
+import { businessCards, syncStores } from "@/server/business";
 import { importStock, setOut, stockOf } from "@/server/stock";
 import { logAction } from "@/server/tower/service";
 import { getSettings, setRain } from "@/server/tower/settings";
@@ -25,6 +25,7 @@ const caseView = (c: Case) => ({ ...c, phone: mask(c.phone), ref: c.ref, kindNam
 
 export const GET = handle(async (req) => {
   const me = await requireStaff();
+  await syncStores(); // pharmacies made live in the tower join the built-in list (stock, delivery times, partners)
   const q = new URL(req.url).searchParams;
   const view = q.get("view");
   const to = day(q.get("to"), true, Date.now());
@@ -78,6 +79,7 @@ export const GET = handle(async (req) => {
 
 export const POST = handle(async (req) => {
   const me = await requireStaff();
+  await syncStores(); // pharmacies made live in the tower join the built-in list (stock, delivery times, partners)
   acts(me);
   const b = (await readJson(req)) as Record<string, unknown>;
   const str = (k: string, n = 60) => (typeof b[k] === "string" ? (b[k] as string).trim().slice(0, n) : "");
