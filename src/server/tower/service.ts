@@ -205,6 +205,7 @@ export async function snapshot(me: Staff, cityId?: string) {
     timers: settings.timers, riderCashLimit: settings.riderCashLimit, approvalRules: settings.approvals,
     pharmacies: PHARMACIES.filter((p) => vis.pharmacies.has(p.id)).map((p) => ({ id: p.id, name: p.name, area: p.area, open: p.open, hours: (p as { hours?: string }).hours ?? "", lat: p.lat, lng: p.lng, initials: p.initials })),
     riders: riderList, approvals: pending, returns, refundAbove: settings.approvals.refundAbove,
+    chatsWaiting: (await dbGetMany<{ status: string }>("chats", await dbList("chats", "t:"))).filter((x) => x.value.status === "waiting").length,
     stats: {
       live: live.length, red: problems.filter((p) => p.level === "red").length, amber: problems.filter((p) => p.level === "amber").length,
       late: problems.filter((p) => p.rule === "late" && p.level === "red").length, ridersOut: riders.size,

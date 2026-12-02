@@ -13,6 +13,9 @@ import { listStaff, type Role, type Staff } from "./staff";
 export type Zone = { id: string; name: string; pharmacies: string[] };
 export type City = { id: string; name: string; zones: Zone[] };
 export type Scope = { city?: string; zones?: string[] };
+export type Plan = { id: "starter" | "growth" | "pro"; name: string; fee: number; commissionPct: number; promoCredit: number; perks: string };
+export const PLAN_IDS = ["starter", "growth", "pro"] as const;
+
 export type Settings = {
   timers: Timers;
   creditLimit: { agent: number; lead: number; manager: number };
@@ -34,7 +37,14 @@ export type Settings = {
    */
   compliance: { grievanceDays: number; concernDays: number; inactiveYears: number };
   /** What a rider earns per delivered trip (₹) until real payouts exist, and the Karnataka welfare fee (% of payout). */
-  riderPay: { perTrip: number; welfareFeePct: number };
+  riderPay: { perTrip: number; welfareFeePct: number; perKm: number; dailyTarget: number; dailyBonus: number };
+  /**
+   * Pharmacy business: subscription plans (monthly fee and the commission each plan pays), free trial days for a new
+   * pharmacy, promotions (lowest cost per order a pharmacy may bid, and how many rupees dearer a promoted pharmacy may be
+   * and still be recommended), and support chat (minutes before a waiting customer turns red). Placeholder amounts until
+   * the business sets real prices.
+   */
+  business: { plans: Plan[]; trialDays: number; promoMinCpo: number; promoMaxBoost: number; chatReplyMin: number };
   /**
    * Tier 2 operations. Dispatch: offer each packed order to the best rider first (nearest, least busy, or already
    * collecting from the same pharmacy nearby), for `offerSec`, up to `tries` riders, then to every rider on duty.
@@ -64,7 +74,15 @@ export const DEFAULT_SETTINGS: Settings = {
   dashboardStores: process.env.NETLIFY || process.env.NODE_ENV === "production" ? [] : PHARMACIES.map((p) => p.id),
   compliance: { grievanceDays: 30, concernDays: 14, inactiveYears: 3 },
   // The notified Karnataka rate must be confirmed with the labour department; 1% is a placeholder.
-  riderPay: { perTrip: 40, welfareFeePct: 1 },
+  riderPay: { perTrip: 40, welfareFeePct: 1, perKm: 0, dailyTarget: 0, dailyBonus: 0 },
+  business: {
+    plans: [
+      { id: "starter", name: "Starter", fee: 0, commissionPct: 12, promoCredit: 0, perks: "Listed on MedMate, pharmacy dashboard, weekly payouts" },
+      { id: "growth", name: "Growth", fee: 1499, commissionPct: 10, promoCredit: 0, perks: "Lower commission, monthly performance call" },
+      { id: "pro", name: "Pro", fee: 3999, commissionPct: 8, promoCredit: 1000, perks: "Lowest commission, ₹1,000 promotion credit every month" },
+    ],
+    trialDays: 30, promoMinCpo: 10, promoMaxBoost: 10, chatReplyMin: 5,
+  },
   ops: { autoDispatch: true, offerSec: 45, tries: 3, groupKm: 2, maxActive: 2, rain: false, rainExtraMin: 10, caseHours: 24, autoRefundUpTo: 200, commissionPct: 12, farDeliveryM: 300 },
 };
 
@@ -77,6 +95,7 @@ export async function getSettings(): Promise<Settings> {
     approvals: { ...DEFAULT_SETTINGS.approvals, ...(s?.approvals ?? {}) },
     compliance: { ...DEFAULT_SETTINGS.compliance, ...(s?.compliance ?? {}) },
     riderPay: { ...DEFAULT_SETTINGS.riderPay, ...(s?.riderPay ?? {}) },
+    business: { ...DEFAULT_SETTINGS.business, ...(s?.business ?? {}), plans: PLAN_IDS.map((id) => ({ ...DEFAULT_SETTINGS.business.plans.find((p) => p.id === id)!, ...((s?.business?.plans ?? []).find((p) => p.id === id) ?? {}) })) },
     ops: { ...DEFAULT_SETTINGS.ops, ...(s?.ops ?? {}) },
   };
 }
@@ -137,7 +156,17 @@ export async function saveSettings(by: Staff, input: unknown): Promise<Settings>
   };
   const pctIn = Number(b.riderPay?.welfareFeePct ?? cur.riderPay.welfareFeePct);
   if (!Number.isFinite(pctIn) || pctIn < 0 || pctIn > 5) throw new HttpError(400, "Welfare fee must be between 0 and 5 per cent");
-  const riderPay = { perTrip: num(b.riderPay?.perTrip ?? cur.riderPay.perTrip, 0, 1000, "Rider pay per trip"), welfareFeePct: Math.round(pctIn * 100) / 100 };
+  const rp = { ...cur.riderPay, ...(b.riderPay ?? {}) };
+  const riderPay = { perTrip: num(rp.perTrip, 0, 1000, "Rider pay per trip"), welfareFeePct: Math.round(pctIn * 100) / 100, perKm: num(rp.perKm, 0, 100, "Rider pay per km"), dailyTarget: num(rp.dailyTarget, 0, 100, "Trips for the daily bonus"), dailyBonus: num(rp.dailyBonus, 0, 5000, "Daily bonus") };
+  const bz = { ...cur.business, ...(b.business ?? {}) };
+  const business = {
+    plans: PLAN_IDS.map((id) => {
+      const x = { ...cur.business.plans.find((p) => p.id === id)!, ...((Array.isArray(bz.plans) ? bz.plans : []).find((p) => p?.id === id) ?? {}) };
+      return { id, name: String(x.name ?? "").trim().slice(0, 30) || id, fee: num(x.fee, 0, 100000, `${x.name} monthly fee`), commissionPct: num(x.commissionPct, 0, 40, `${x.name} commission (%)`), promoCredit: num(x.promoCredit, 0, 100000, `${x.name} promotion credit`), perks: String(x.perks ?? "").trim().slice(0, 200) };
+    }),
+    trialDays: num(bz.trialDays, 0, 180, "Free trial days"), promoMinCpo: num(bz.promoMinCpo, 1, 500, "Lowest cost per promoted order"),
+    promoMaxBoost: num(bz.promoMaxBoost, 0, 50, "How much dearer a promoted pharmacy may be (₹)"), chatReplyMin: num(bz.chatReplyMin, 1, 60, "Minutes to answer a chat"),
+  };
   const o = { ...cur.ops, ...(b.ops ?? {}) };
   const ops = {
     autoDispatch: o.autoDispatch === true, rain: o.rain === true,
@@ -147,7 +176,7 @@ export async function saveSettings(by: Staff, input: unknown): Promise<Settings>
     autoRefundUpTo: num(o.autoRefundUpTo, 0, 2000, "Refunds approved by rule up to"), commissionPct: num(o.commissionPct, 0, 40, "Pharmacy commission (%)"),
     farDeliveryM: num(o.farDeliveryM, 50, 5000, "Distance that flags a delivery as far from the address (m)"),
   };
-  const next: Settings = { timers, creditLimit, approvals, riderCashLimit, cities, scopes, dashboardStores, compliance, riderPay, ops, updatedAt: Date.now(), updatedBy: by.name };
+  const next: Settings = { timers, creditLimit, approvals, riderCashLimit, cities, scopes, dashboardStores, compliance, riderPay, business, ops, updatedAt: Date.now(), updatedBy: by.name };
   await dbSet("tower", "settings", next);
   return next;
 }

@@ -15,7 +15,7 @@ import { dbGet, dbGetMany, dbList, dbSet } from "./db";
  *
  * Every message is kept in `outbox` / `msg:<time>-<rand>` for 90 days of audit, phone masked in the tower view.
  */
-export type MsgKind = "update" | "on_the_way" | "delivered" | "case" | "refund" | "test";
+export type MsgKind = "update" | "on_the_way" | "delivered" | "case" | "refund" | "test" | "chat" | "partner";
 export type OutMsg = { id: string; at: number; phone: string; orderId?: string; kind: MsgKind; text: string; channel: "whatsapp" | "sms" | "test"; status: "sent" | "failed" | "test"; error?: string; providerId?: string; by?: string };
 
 const stamp = () => `${Date.now().toString(36).padStart(9, "0")}-${randomBytes(3).toString("hex")}`;

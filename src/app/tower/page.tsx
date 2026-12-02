@@ -11,6 +11,9 @@ import { Reports } from "./reports";
 import { Compliance } from "./compliance";
 import { Cases } from "./cases";
 import { Operations } from "./ops";
+import { Business } from "./business";
+import { RiderHub } from "./riderhub";
+import { Customers, SupportChat } from "./customers";
 import { Returns } from "./returns";
 import { Activity, Board, Handover, Pharmacies, Queue, Riders } from "./views";
 
@@ -23,7 +26,7 @@ const LiveMap = dynamic(() => import("./live-map"), { ssr: false, loading: () =>
 type Me = { id: string; name: string; role: string; roleName: string };
 type Demo = { id: string; name: string; role: string; pin: string }[] | null;
 type Ways = { google: boolean; pin: boolean };
-const TABS = [["queue", "Problems"], ["board", "Live board"], ["map", "Map"], ["pharmacies", "Pharmacies"], ["riders", "Riders"], ["returns", "Returns"], ["cases", "Cases"], ["ops", "Operations"], ["reports", "Reports"], ["compliance", "Compliance"], ["handover", "Shift handover"], ["activity", "Activity log"], ["settings", "Settings"]] as const;
+const TABS = [["queue", "Problems"], ["board", "Live board"], ["map", "Map"], ["pharmacies", "Pharmacies"], ["business", "Pharmacy business"], ["riders", "Riders"], ["riderhub", "Rider hub"], ["customers", "Customers"], ["chat", "Support chat"], ["cases", "Complaints and refunds"], ["returns", "Returns"], ["ops", "Operations"], ["reports", "Reports"], ["compliance", "Compliance"], ["handover", "Shift handover"], ["activity", "Activity log"], ["settings", "Settings"]] as const;
 type Tab = (typeof TABS)[number][0];
 /** Safety refresh; changes arrive at once through the live update stream. */
 const POLL_MS = 15000;
@@ -91,6 +94,7 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
   const [snap, setSnap] = useState<Snap | null>(null);
   const [err, setErr] = useState("");
   const [tab, setTab] = useState<Tab>("queue");
+  const [custKey, setCustKey] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [toast, setToast] = useState("");
   const [sound, setSound] = useState(true);
@@ -168,7 +172,7 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
         <nav className="flex gap-1 overflow-x-auto px-4" aria-label="Control tower sections">
           {TABS.map(([k, label]) => (
             <button key={k} type="button" onClick={() => setTab(k)} aria-current={tab === k ? "page" : undefined} className={`whitespace-nowrap rounded-t-xl px-4 py-2 text-sm font-semibold ${tab === k ? "bg-page text-ink" : "text-mint-200 hover:text-white"}`}>
-              {label}{k === "queue" && snap ? ` · ${snap.problems.filter((p) => p.level !== "grey").length}` : k === "returns" && snap?.returns.length ? ` · ${snap.returns.length}` : ""}
+              {label}{k === "queue" && snap ? ` · ${snap.problems.filter((p) => p.level !== "grey").length}` : k === "returns" && snap?.returns.length ? ` · ${snap.returns.length}` : k === "chat" && snap?.chatsWaiting ? ` · ${snap.chatsWaiting}` : ""}
             </button>
           ))}
         </nav>
@@ -191,6 +195,10 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
             {tab === "compliance" && <Compliance role={me.role} />}
             {tab === "cases" && <Cases role={me.role} />}
             {tab === "ops" && <Operations role={me.role} />}
+            {tab === "business" && <Business role={me.role} />}
+            {tab === "riderhub" && <RiderHub role={me.role} />}
+            {tab === "customers" && <Customers role={me.role} openKey={custKey} />}
+            {tab === "chat" && <SupportChat role={me.role} toCustomer={(k) => { setCustKey(k); setTab("customers"); }} />}
           </>
         )}
       </main>

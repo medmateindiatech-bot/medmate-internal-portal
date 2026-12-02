@@ -249,6 +249,8 @@ export const SHOP_OFFERS: Record<string, { pct?: number; items?: Record<string, 
   ss: { items: { DR077275: 2 } },
   na: { pct: 5 },
 };
+/** Rupees a promoted pharmacy may cost more and still be recommended (kept current from /api/stores). */
+export const PROMO = { maxBoost: 10 };
 export const MEDMATE_ITEM_OFFERS: Record<string, number> = { DR298216: 10 };
 
 export type OfferLine = { label: string; amount: number };
@@ -439,7 +441,8 @@ export function plans(cart: Record<string, number>, all = false): Plan[] {
   // A far complete order ranks behind a near order that is only one item short, so the near items go out now by default.
   // When one near pharmacy has everything, it stays the recommendation; splits are listed after it (and may be cheaper).
   const nearComplete = singles.some((p) => p.missing.length === 0 && !p.far);
-  const rank = (p: Plan) => (p.missing.length + (p.far && p.missing.length === 0 ? 1.5 : 0) + (nearComplete && p.stops.length > 1 ? 0.5 : 0)) * 1e6 + p.total * 10 + p.eta / 10;
+  // A promoted pharmacy (labelled "Promoted") wins against one at most PROMO.maxBoost rupees cheaper; never against one with more of the basket.
+  const rank = (p: Plan) => (p.missing.length + (p.far && p.missing.length === 0 ? 1.5 : 0) + (nearComplete && p.stops.length > 1 ? 0.5 : 0)) * 1e6 + (p.total - (p.ph.promoted ? PROMO.maxBoost : 0)) * 10 + p.eta / 10;
   list.sort((a, b) => rank(a) - rank(b));
   const pool = list.filter((p) => p.missing.length === list[0]?.missing.length && (p.far === list[0]?.far || p.stops.length > 1 && !p.far));
   const fastest = [...pool].sort((a, b) => a.eta - b.eta)[0];
@@ -452,6 +455,7 @@ export function plans(cart: Record<string, number>, all = false): Plan[] {
     if (p.delivery === 0) p.tags.push("No delivery fee");
     if (p.stops.length > 1) p.tags.push(`${p.stops.length} pharmacies · ${p.parcels ? "2 partners" : "1 rider"}`);
     if (p.far) p.tags.push("Far pharmacy");
+    if (p.ph.promoted) p.tags.push("Promoted");
   });
   const now = list.find((p) => p.missing.length > 0 && !p.far);
   if (now && completeFar) now.tags.push("Send now");

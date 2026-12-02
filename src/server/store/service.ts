@@ -82,6 +82,10 @@ let lastSweep = 0;
  * several places at once: it runs at most every 10 seconds per server, and every write is a checked save.
  */
 export async function sweep(force = false) {
+  // Pharmacies made live from the tower, and monthly plan bills (each throttled on its own).
+  const biz = await import("../business");
+  await biz.syncStores().catch(() => {});
+  await biz.billingSweep().catch(() => {});
   const now = Date.now();
   if (!force && now - lastSweep < 10_000) return;
   lastSweep = now;

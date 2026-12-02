@@ -115,6 +115,34 @@ export function SettingsView({ onDone }: { onDone: (msg: string) => void }) {
       </section>
 
       <section className="rounded-2xl border border-line bg-surface p-4">
+        <h3 className="t-title mb-1">Pharmacy business and rider pay</h3>
+        <p className="t-caption mb-3 text-muted">Plan prices are placeholders until MedMate sets real ones. Bills go out on the first of each month; promotion spend above a plan's free credit is taken from the payout.</p>
+        <div className="mb-3 grid gap-3 sm:grid-cols-3">
+          {s.business.plans.map((p, pi) => (
+            <div key={p.id} className="space-y-2 rounded-xl border border-line p-3">
+              <input disabled={ro} className={`${field} w-full font-semibold`} value={p.name} onChange={(e) => set({ business: { ...s.business, plans: s.business.plans.map((x, i) => (i === pi ? { ...x, name: e.target.value } : x)) } })} aria-label="Plan name" />
+              {([["fee", "Monthly fee (₹)"], ["commissionPct", "Commission (%)"], ["promoCredit", "Free promotion credit a month (₹)"]] as const).map(([k, label]) => (
+                <label key={k} className="flex flex-col gap-1 text-sm"><span className="text-ink-2">{label}</span>
+                  <input disabled={ro} className={field} inputMode="numeric" value={p[k]} onChange={(e) => set({ business: { ...s.business, plans: s.business.plans.map((x, i) => (i === pi ? { ...x, [k]: n(e.target.value) } : x)) } })} /></label>
+              ))}
+              <label className="flex flex-col gap-1 text-sm"><span className="text-ink-2">What's included</span>
+                <input disabled={ro} className={field} value={p.perks} onChange={(e) => set({ business: { ...s.business, plans: s.business.plans.map((x, i) => (i === pi ? { ...x, perks: e.target.value } : x)) } })} /></label>
+            </div>
+          ))}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {([["trialDays", "Free trial for a new pharmacy (days)"], ["promoMinCpo", "Lowest promotion cost per order (₹)"], ["promoMaxBoost", "A promoted pharmacy is recommended if at most this much dearer (₹)"], ["chatReplyMin", "Minutes before a waiting chat turns red"]] as const).map(([k, label]) => (
+            <label key={k} className="flex flex-col gap-1 text-sm"><span className="text-ink-2">{label}</span>
+              <input disabled={ro} className={field} inputMode="numeric" value={s.business[k]} onChange={(e) => set({ business: { ...s.business, [k]: n(e.target.value) } })} /></label>
+          ))}
+          {([["perKm", "Rider pay per km, pharmacy to door (₹)"], ["dailyTarget", "Trips in a day for the daily bonus (0 = no bonus)"], ["dailyBonus", "Daily bonus (₹)"]] as const).map(([k, label]) => (
+            <label key={k} className="flex flex-col gap-1 text-sm"><span className="text-ink-2">{label}</span>
+              <input disabled={ro} className={field} inputMode="numeric" value={s.riderPay[k]} onChange={(e) => set({ riderPay: { ...s.riderPay, [k]: n(e.target.value) } })} /></label>
+          ))}
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-line bg-surface p-4">
         <div className="mb-2 flex items-center gap-2"><h3 className="t-title flex-1">Cities and zones</h3>{!ro && <Button small tone="secondary" onClick={() => set({ cities: [...s.cities, { id: "", name: "New city", zones: [] }] })}>Add city</Button>}</div>
         <p className="t-caption mb-3 text-muted">Each pharmacy belongs to one zone. Desk agents see only the zones they work; leads and managers see their whole city.</p>
         <div className="space-y-4">

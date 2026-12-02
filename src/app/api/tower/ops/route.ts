@@ -5,7 +5,8 @@ import { dispatchBoard, openToAll } from "@/server/dispatch";
 import { applyEta, appliedEta, learnedEta, PARTS } from "@/server/eta";
 import { FLAG_NAMES, fraudFlags, reviewFlag } from "@/server/fraud";
 import { channel, outbox, resend } from "@/server/notify";
-import { earnings, markPayout, partner, riderRecords, saveRider, savePartner, scorecards, setRiderStatus } from "@/server/partners";
+import { earnings, markPayout, partner, riderRecords, saveRider, savePartner, setRiderStatus } from "@/server/partners";
+import { businessCards } from "@/server/business";
 import { importStock, setOut, stockOf } from "@/server/stock";
 import { logAction } from "@/server/tower/service";
 import { getSettings, setRain } from "@/server/tower/settings";
@@ -64,7 +65,7 @@ export const GET = handle(async (req) => {
     const month = q.get("month") ?? new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 7);
     const docs: Record<string, unknown> = {};
     for (const p of PHARMACIES) docs[p.id] = await partner(p.id);
-    return json({ month, cards: await scorecards(month, s.ops.commissionPct), docs, defaultPct: s.ops.commissionPct });
+    return json({ month, cards: await businessCards(month), docs, defaultPct: s.ops.commissionPct });
   }
   if (view === "riders") {
     money(me);

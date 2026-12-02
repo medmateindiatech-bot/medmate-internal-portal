@@ -29,7 +29,12 @@ export const DEMO_STORE_STAFF: (StoreUser & { pin: string })[] = PHARMACIES.flat
   ];
 });
 
-function directory(): Account[] {
+/** Owner logins made in the tower when a pharmacy goes live (business.ts keeps this list current). */
+let EXTRA: Account[] = [];
+export function setExtraStoreAccounts(list: { id: string; name: string; role: StoreRole; ph: string; pinSha256: string }[]) { EXTRA = list.map((a) => ({ ...a })); }
+
+function directory(): Account[] { return [...baseDirectory(), ...EXTRA.filter((a) => PHARMACIES.some((p) => p.id === a.ph))]; }
+function baseDirectory(): Account[] {
   const raw = process.env.PHARMACY_STAFF;
   if (!raw) return live() ? [] : DEMO_STORE_STAFF;
   try {
@@ -45,6 +50,8 @@ function directory(): Account[] {
 }
 export const storeStaffSetUp = () => directory().length > 0;
 
+/** Signs in with a PIN; loads logins made in the tower first. */
+export async function checkStorePinNow(id: string, pin: string) { await (await import("../business")).syncStores().catch(() => {}); return checkStorePin(id, pin); }
 export function checkStorePin(id: string, pin: string): StoreUser | null {
   const a = directory().find((x) => x.id === id.trim().toLowerCase());
   if (!a) return null;
@@ -71,6 +78,7 @@ export async function startStoreSession(u: StoreUser) {
 export async function endStoreSession() { (await cookies()).delete(COOKIE); }
 
 export async function currentStoreUser(): Promise<StoreUser | null> {
+  await (await import("../business")).syncStores().catch(() => {});
   const raw = (await cookies()).get(COOKIE)?.value;
   if (!raw) return null;
   const [body, sig] = raw.split(".");

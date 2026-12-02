@@ -40,7 +40,7 @@ The staff screen that watches every live order and lists only the ones that need
 
 - **Sign in:** "Sign in with Google" once `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` are set (two-step login is enforced by your Google Workspace policy), or a staff ID and PIN. Accounts and roles come from `TOWER_STAFF`. Locally, four demo accounts show on the sign-in screen: `asha/1111` desk agent (South zone only), `vikram/2222` shift lead, `meera/3333` city manager, `sana/4444` support (view only). A deployment without `TOWER_STAFF` refuses every sign-in.
 - **Sessions:** end 12 hours after sign-in, or after 30 minutes without clicks or typing.
-- **Screens:** Problems queue, Live board, Map, Pharmacies, Riders, Returns, Cases, Operations, Reports, Shift handover, Activity log, Settings, an order panel with the actions each role may take, and a printable fallback sheet (`/tower/print`).
+- **Screens:** Problems queue, Live board, Map, Pharmacies, Pharmacy business, Riders, Rider hub, Customers, Support chat, Complaints and refunds, Returns, Operations, Reports, Shift handover, Activity log, Settings, an order panel with the actions each role may take, and a printable fallback sheet (`/tower/print`).
 - **Problem rules:** `src/server/tower/rules.ts`, E1–E17 from the spec (E17: a cold-chain reading outside 2–8 °C), including cold-chain, wrong delivery codes, rider SOS, customer unreachable, pharmacy paused and rider cash over the limit. Every timer is in Settings.
 - **Actions:** `src/server/tower/service.ts`. Role-checked on the server, limited to the person's city and zones, written to the activity log. A second person approves hand-marked deliveries, credits above the asker's limit and refunds above ₹1,000 (all in Settings).
 - **Settings** (city managers): timers, credit limits, approval amounts, rider cash limit, cities and zones, who works which zones, and which pharmacies use the pharmacy dashboard.
@@ -65,6 +65,16 @@ Everything here is for MedMate staff in the tower; the rider app and customer ap
 - **Rider records:** licence, vehicle papers, insurance, police verification, with expiry alerts; earnings and hours on duty for any period. Only a city manager suspends or reinstates a rider, with a reason the rider is told.
 - **Fraud checks** (`src/server/fraud.ts`, leads and managers): delivered far from the address, many refunds, first-order coupon reused at one address, one prescription on several accounts, refused cash orders, locked delivery codes, cash not handed in. Nothing is blocked automatically; staff record what they found.
 - **Roles:** desk agents use Dispatch, Delivery times, Stock, Cases and Messages; money, partner, rider records and fraud are for leads, managers and support (view only). Every change is in the activity log.
+
+## Pharmacy business, rider hub, customers and support chat (tower)
+
+- **Pharmacy business** (`src/server/business.ts`): month overview per pharmacy (orders, items sold, commission, promotion spend, plan fee, payout); stock; offers per pharmacy (% off health products or ₹ off one product, with dates; never prescription medicines; MedMate-funded offers need a manager), sent to the customer app through `/api/stores`.
+- **Promotions:** a pharmacy pays per delivered order it led while promoted, up to a daily budget. While promoted (and the day's budget isn't used) it is listed first and marked "Promoted", and is recommended over a pharmacy up to `promoMaxBoost` rupees cheaper, never over one with more of the basket. Spend beyond the plan's free credit comes off the monthly payout.
+- **Plans and bills:** Starter, Growth and Pro, with a monthly fee, commission and promotion credit (placeholder prices in Settings → Pharmacy business). New pharmacies get a free trial; bills are made on the first of each month with a message to the pharmacy, then marked paid (UTR), taken from the payout, or waived.
+- **Sales and onboarding:** website sign-ups (`/partner`) and sales leads in one pipeline (New → Called → Visit → Documents → Documents checked → Agreement → Training → Live, or Not joining), with owner, follow-up dates, notes and history. "Documents checked" needs a valid licence, GSTIN, pharmacist registration and a checked payout account. **Go live** (city manager) creates the pharmacy in the customer app, its partner record, a trial plan and a dashboard owner login (PIN shown once, stored hashed), without a redeploy.
+- **Rider hub** (`src/server/people.ts`): who is delivering, going to a pickup, free, off duty or suspended right now; each rider's papers, performance (on time, average minutes, rating, km, hours), every trip, pay (per trip, per km, daily bonus; rates in Settings), the welfare fee, cash collected and handed in, pay runs recorded with a UTR, complaints about their deliveries and their own concerns with replies.
+- **Customers:** search by name, mobile or order number; profile with orders, spend, MedMate Money, refunds, complaints, chat, staff notes and consents. Health details are never shown. Numbers are masked; leads and managers can reveal one (logged). Goodwill MedMate Money within each person's credit limit.
+- **Support chat** (`src/server/chat.ts`): customers write from Help → Chat with us; the tower inbox lists conversations longest-waiting first (red after `chatReplyMin`), with quick replies, "take it", close, and "open a case from this chat". The customer sees staff by first name and gets a WhatsApp/SMS nudge when a reply waits unseen.
 
 ## Medicine rules (Tier 1 compliance)
 
@@ -91,7 +101,7 @@ Riders sign in with their own ID and PIN (`RIDER_STAFF`; locally `rider-imran/99
 ## Demo data and tests
 
 - `node scripts/seed-tower-demo.mjs` (with `npm run dev` running) resets a demo customer (+91 9000000777) whose orders show every problem type, a pending prescription and a return. Local only.
-- `npm test` runs the rule, message, schedule, barcode, cold-chain, dispatch, delivery-time and substitute tests.
+- `npm test` runs the rule, message, schedule, barcode, cold-chain, dispatch, delivery-time, substitute, promotion, onboarding and rider-pay tests.
 - Locally the Rx desk has `rx-pharmacist/7777` (can decide) and `rx-desk/8888` (view only). Demo order NM-TD0015 carries an H1 antibiotic: verify its prescription, accept and pack it at Sri Sai (`ss-pharmacist/5555`) and it appears in the H1 register.
 
 ## Deploy

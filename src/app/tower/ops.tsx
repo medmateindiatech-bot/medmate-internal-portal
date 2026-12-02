@@ -10,9 +10,9 @@ import { Button, Chip, clock, field, inr } from "./kit";
  */
 type Sub = "dispatch" | "eta" | "stock" | "outbox" | "payments" | "partners" | "riders" | "fraud";
 const SUBS: [Sub, string, boolean][] = [["dispatch", "Dispatch", false], ["eta", "Delivery times", false], ["stock", "Pharmacy stock", false], ["outbox", "Customer messages", false], ["payments", "Refunds and cash", true], ["partners", "Pharmacy partners", true], ["riders", "Rider records", true], ["fraud", "Fraud checks", true]];
-const iso = (t: number) => new Date(t + 5.5 * 3600e3).toISOString().slice(0, 10);
-const date = (t: number) => new Date(t).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-const when = (t: number) => `${date(t)}, ${clock(t)}`;
+export const iso = (t: number) => new Date(t + 5.5 * 3600e3).toISOString().slice(0, 10);
+export const date = (t: number) => new Date(t).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+export const when = (t: number) => `${date(t)}, ${clock(t)}`;
 
 type Any = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 export function useOps<T = Any>(q: string | null) {
@@ -39,7 +39,7 @@ export const Box = ({ title, note, right, children }: { title: string; note?: st
   </section>
 );
 export const Err = ({ e }: { e: string }) => (e ? <p className="t-caption font-bold text-red" role="alert">{e}</p> : null);
-const Table = ({ head, rows }: { head: string[]; rows: React.ReactNode[][] }) => (
+export const Table = ({ head, rows }: { head: string[]; rows: React.ReactNode[][] }) => (
   <div className="overflow-x-auto"><table className="w-full text-sm">
     <thead><tr className="text-left text-ink-2">{head.map((h) => <th key={h} className="whitespace-nowrap border-b border-line px-2 py-1.5 font-semibold">{h}</th>)}</tr></thead>
     <tbody>{rows.map((r, i) => <tr key={i} className="border-b border-line last:border-0">{r.map((c, j) => <td key={j} className="px-2 py-1.5 align-top">{c}</td>)}</tr>)}</tbody>
@@ -53,11 +53,11 @@ function Range({ from, to, set }: { from: string; to: string; set: (f: string, t
     </span>
   );
 }
-function useRange(days: number) {
+export function useRange(days: number) {
   const [r, setR] = useState({ from: iso(Date.now() - days * 864e5), to: iso(Date.now()) });
   return { ...r, q: `from=${r.from}&to=${r.to}`, el: <Range from={r.from} to={r.to} set={(from, to) => setR({ from, to })} /> };
 }
-const Alerts = ({ list }: { list: { level: "red" | "amber"; text: string }[] }) => (list.length ? <span className="flex flex-wrap gap-1">{list.map((a) => <Chip key={a.text} tone={a.level}>{a.text}</Chip>)}</span> : <Chip tone="green">Papers in order</Chip>);
+export const Alerts = ({ list }: { list: { level: "red" | "amber"; text: string }[] }) => (list.length ? <span className="flex flex-wrap gap-1">{list.map((a) => <Chip key={a.text} tone={a.level}>{a.text}</Chip>)}</span> : <Chip tone="green">Papers in order</Chip>);
 
 export function Operations({ role }: { role: string }) {
   const [sub, setSub] = useState<Sub>("dispatch");
@@ -139,7 +139,7 @@ function Eta({ role }: { role: string }) {
 }
 
 // ------------------------------------------------------------------ stock
-function Stock({ role }: { role: string }) {
+export function Stock({ role }: { role: string }) {
   const [ph, setPh] = useState("");
   const [q, setQ] = useState("");
   const [msg, setMsg] = useState("");

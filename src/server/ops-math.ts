@@ -67,3 +67,47 @@ export function etaStats(rows: { o: Ord; drop: { lat: number; lng: number } | nu
   }).sort((a, b) => a.pharmacy.localeCompare(b.pharmacy) || PARTS.findIndex(([p]) => p === a.part) - PARTS.findIndex(([p]) => p === b.part));
 }
 
+
+// ------------------------------------------------------------------ pharmacy business and rider pay
+/** Date in India (YYYY-MM-DD). */
+export const ymdIST = (t: number) => new Date(t + 5.5 * 3600e3).toISOString().slice(0, 10);
+type BizOrd = { at: number; phId?: string; stage?: number; status?: string };
+const GST = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+/** Orders each promotion paid for, per day, with the daily budget applied. */
+export function promoSpend(p: { ph: string; from: string; to: string; cpo: number; dailyBudget: number }, orders: BizOrd[], untilDay = ymdIST(Date.now())) {
+  const days = new Map<string, number>();
+  for (const o of orders) {
+    if (o.phId !== p.ph || o.status === "cancelled" || (o.stage ?? 0) !== 3) continue;
+    const d = ymdIST(o.at);
+    if (d < p.from || d > p.to || d > untilDay) continue;
+    days.set(d, (days.get(d) ?? 0) + 1);
+  }
+  const list = [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, orders]) => ({ date, orders, spend: Math.min(p.dailyBudget, orders * p.cpo) }));
+  return { days: list, orders: list.reduce((s, d) => s + d.orders, 0), spend: list.reduce((s, d) => s + d.spend, 0) };
+}
+
+/** What still stops a lead going further: the checks behind "Documents checked". */
+export function docProblems(d: { licenceNo: string; licenceExpires: string; gst: string; pharmacist: string; pharmacistReg: string; pharmacistRegExpires: string; bankLast4: string; bankVerified: boolean }) {
+  const out: string[] = [], today = ymdIST(Date.now());
+  if (d.licenceNo.length < 5) out.push("Drug licence number");
+  if (!d.licenceExpires || d.licenceExpires < today) out.push("Drug licence valid-until date (in the future)");
+  if (!GST.test(d.gst)) out.push("A valid GSTIN");
+  if (d.pharmacist.length < 3) out.push("Registered pharmacist's name");
+  if (d.pharmacistReg.length < 3) out.push("Pharmacist registration number");
+  if (!d.pharmacistRegExpires || d.pharmacistRegExpires < today) out.push("Pharmacist registration valid-until date");
+  if (!/^\d{4}$/.test(d.bankLast4) || !d.bankVerified) out.push("Payout account checked (penny drop or cancelled cheque)");
+  return out;
+}
+
+
+/** Pay for a set of delivered trips: per trip, per km (pharmacy to door), and the daily bonus on days the target was met. */
+export function payFor(trips: { day: string; km: number | null }[], rp: { perTrip: number; perKm: number; dailyTarget: number; dailyBonus: number }) {
+  const days = new Map<string, number>();
+  for (const t of trips) days.set(t.day, (days.get(t.day) ?? 0) + 1);
+  const base = trips.length * rp.perTrip;
+  const distance = Math.round(trips.reduce((s, t) => s + (t.km ?? 0), 0) * rp.perKm);
+  const bonusDays = rp.dailyTarget ? [...days.values()].filter((n) => n >= rp.dailyTarget).length : 0;
+  const bonus = bonusDays * rp.dailyBonus;
+  return { base, distance, bonusDays, bonus, total: base + distance + bonus };
+}
+

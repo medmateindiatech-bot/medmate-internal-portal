@@ -1,6 +1,6 @@
 import { handle, HttpError, json, readJson } from "@/server/http";
 import { clientIp, rateLimit } from "@/server/ratelimit";
-import { checkStorePin, currentStoreUser, DEMO_STORE_STAFF, endStoreSession, STORE_ROLE_NAME, startStoreSession, storeStaffSetUp } from "@/server/store/auth";
+import { checkStorePinNow, currentStoreUser, DEMO_STORE_STAFF, endStoreSession, STORE_ROLE_NAME, startStoreSession, storeStaffSetUp } from "@/server/store/auth";
 import { pharmacy } from "@/lib/data";
 
 const local = !(process.env.NETLIFY || process.env.NODE_ENV === "production");
@@ -17,9 +17,10 @@ export const GET = handle(async () => {
 /** `{ id, pin }` signs in. Ten wrong tries in 15 minutes from one address locks sign-in for a while. */
 export const POST = handle(async (req) => {
   const b = (await readJson(req)) as { id?: unknown; pin?: unknown };
+  await currentStoreUser(); // loads pharmacy logins made in the tower
   if (!storeStaffSetUp()) throw new HttpError(503, "No pharmacy accounts are set up (PHARMACY_STAFF)");
   await rateLimit("store-login", clientIp(req), 10, 15 * 60_000, "Too many tries. Wait 15 minutes and try again.");
-  const u = checkStorePin(typeof b.id === "string" ? b.id.slice(0, 40) : "", typeof b.pin === "string" ? b.pin.slice(0, 20) : "");
+  const u = await checkStorePinNow(typeof b.id === "string" ? b.id.slice(0, 40) : "", typeof b.pin === "string" ? b.pin.slice(0, 20) : "");
   if (!u) throw new HttpError(401, "Staff ID or PIN is not right");
   await startStoreSession(u);
   return json({ user: { ...u, roleName: STORE_ROLE_NAME[u.role], store: pharmacy(u.ph).name } });

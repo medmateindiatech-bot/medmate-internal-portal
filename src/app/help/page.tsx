@@ -159,6 +159,11 @@ function HelpScreen() {
 
       <section className="flex flex-col gap-2.5 px-4" aria-labelledby="h-contact">
         <p id="h-contact" className="t-eyebrow px-1 text-green-700">Still need help?</p>
+        <Link href="/help/chat" className="press flex items-center gap-3 rounded-2xl border border-mint-200 bg-surface p-4">
+          <span className="flex size-10 items-center justify-center rounded-xl bg-mint-100 text-green-700"><Icon name="chat" /></span>
+          <span className="min-w-0 flex-1"><span className="t-title block">Chat with us</span><span className="t-caption text-muted">A person from MedMate replies in the app</span></span>
+          <Icon name="chev-r" size={20} className="text-faint" />
+        </Link>
         {hasSupport ? (
           <>
             <div className="flex gap-3">

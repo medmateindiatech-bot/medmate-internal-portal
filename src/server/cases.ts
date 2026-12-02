@@ -20,7 +20,7 @@ import type { Staff } from "./tower/staff";
  */
 export const CASE_KINDS = { wrong: "Wrong item", missing: "Missing item", damaged: "Damaged or opened pack", overcharged: "Charged too much", late: "Very late", rude: "Rude rider or pharmacy", other: "Something else" } as const;
 export type CaseKind = keyof typeof CASE_KINDS;
-export const CASE_SOURCES = { call: "Phone call", whatsapp: "WhatsApp", email: "Email", rating: "Low rating", staff: "Staff noticed" } as const;
+export const CASE_SOURCES = { call: "Phone call", chat: "Support chat", whatsapp: "WhatsApp", email: "Email", rating: "Low rating", staff: "Staff noticed" } as const;
 const RULE_KINDS: CaseKind[] = ["wrong", "missing", "damaged", "overcharged", "late"];
 
 export type Note = { at: number; by: string; text: string };
