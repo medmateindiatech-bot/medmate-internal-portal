@@ -7,14 +7,14 @@ import { requireReviewer } from "@/server/review";
 /** Orders waiting on the pharmacy or a rider. */
 export const GET = handle(async (req) => {
   await rateLimit("review-ip", clientIp(req), 240, 10 * 60_000);
-  requireReviewer(req);
+  await requireReviewer(req);
   return json({ items: await liveOrders() });
 });
 
 /** `{ phone, orderId, stage, parcel?, rider? }` moves an order or parcel one stage on; `{ phone, orderId, flag, itemId?, parcel?, rider? }` reports a problem. */
 export const POST = handle(async (req) => {
   await rateLimit("review-ip", clientIp(req), 240, 10 * 60_000);
-  requireReviewer(req);
+  await requireReviewer(req);
   let b: Record<string, unknown>;
   try { b = (await req.json()) as Record<string, unknown>; } catch { throw new HttpError(400, "Invalid JSON"); }
   const phone = typeof b.phone === "string" ? b.phone : "";

@@ -1,10 +1,11 @@
-import { randomBytes } from "crypto";
+import { createHash, randomBytes } from "crypto";
 import { dbDel, dbGet, dbKeys, dbSet } from "./db";
+import { LIMITS } from "@/lib/data";
 import { HttpError } from "./http";
 import { loadUser, saveUser, usersWhere, type UserDoc } from "./user";
 
-/** A prescription file as stored: who sent it and the bytes, base64. */
-export type RxFile = { phone: string; mime: string; b64: string; at: number };
+/** A prescription file as stored: who sent it, the bytes (base64) and their SHA-256 (to spot the same file reused). */
+export type RxFile = { phone: string; mime: string; b64: string; at: number; sha?: string };
 
 export const MAX_RX_BYTES = 8 * 1024 * 1024;
 const MIMES = new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "application/pdf"]);
@@ -30,30 +31,63 @@ export async function storeRxFile(phone: string, dataUrl: unknown): Promise<stri
   const mime = sniff(buf);
   if (!mime) throw new HttpError(400, "That file does not look like a photo or a PDF");
   const id = "f" + randomBytes(10).toString("hex");
-  await dbSet("rx", id, { phone, mime, b64: m[2], at: Date.now() } satisfies RxFile);
+  await dbSet("rx", id, { phone, mime, b64: m[2], at: Date.now(), sha: createHash("sha256").update(buf).digest("hex") } satisfies RxFile);
   return id;
 }
 
 export const loadRxFile = (id: string) => (/^f[0-9a-f]{20}$/.test(id) ? dbGet<RxFile>("rx", id) : Promise.resolve(null));
 
-/** Every prescription waiting for a decision, oldest first. Scans all accounts, which is fine at the current scale. */
+/** The SHA-256 of a stored file, worked out (and saved) once for files uploaded before it was recorded. */
+async function fileSha(id: string): Promise<string | null> {
+  const f = await loadRxFile(id);
+  if (!f) return null;
+  if (f.sha) return f.sha;
+  const sha = createHash("sha256").update(Buffer.from(f.b64, "base64")).digest("hex");
+  await dbSet("rx", id, { ...f, sha });
+  return sha;
+}
+
+/** Where else this exact file was used: every approval is indexed by the file's hash ("compliance" / rxsha:<hash>). */
+type RxUse = { phone: string; rxId: string; at: number; by: string };
+const tail = (phone: string) => `+91 ••••••${phone.slice(-4)}`;
+async function otherUses(sha: string | null, phone: string) {
+  if (!sha) return [];
+  const uses = (await dbGet<RxUse[]>("compliance", `rxsha:${sha}`)) ?? [];
+  return uses.filter((x) => x.phone !== phone).map((x) => ({ phone: tail(x.phone), at: x.at, by: x.by }));
+}
+
+/** Every prescription waiting for a decision, oldest first, with any other account that used the same file. */
 export async function pendingRx() {
-  const out: { phone: string; rx: Record<string, unknown>; orderIds: string[] }[] = [];
+  const out: { phone: string; rx: Record<string, unknown>; orderIds: string[]; reused: { phone: string; at: number; by: string }[] }[] = [];
   // Only accounts holding a prescription still to decide (the database does the filtering).
   for (const u of await usersWhere("jsonb_typeof(value->'data'->'rx') = 'object' and coalesce(value->'data'->'rx'->>'status', 'pending') = 'pending'")) {
     const rx = u?.data.rx as Record<string, unknown> | null | undefined;
     if (!u || !rx || typeof rx !== "object" || (rx.status ?? "pending") !== "pending") continue;
     const orders = Array.isArray(u.data.orders) ? (u.data.orders as { id: string; rxId?: string }[]) : [];
-    out.push({ phone: u.phone, rx, orderIds: orders.filter((o) => o.rxId === rx.id).map((o) => o.id) });
+    const sha = typeof rx.fileId === "string" ? await fileSha(rx.fileId) : null;
+    out.push({ phone: u.phone, rx, orderIds: orders.filter((o) => o.rxId === rx.id).map((o) => o.id), reused: await otherUses(sha, u.phone) });
   }
   return out.sort((a, b) => Number(a.rx.at ?? 0) - Number(b.rx.at ?? 0));
 }
 
-export type Decision = { phone: string; rxId: string; decision: "verified" | "rejected"; by: string; reg?: string; note?: string; meds?: string[] };
+export type Decision = {
+  phone: string; rxId: string; decision: "verified" | "rejected"; note?: string; meds?: string[];
+  /** The signed-in pharmacist or doctor (from the Rx desk session, never typed). */
+  reviewer: { id: string; name: string; reg: string; role: string };
+  /** Who wrote the prescription and the date on it (uploads). E-prescriptions: the reviewing doctor, today. */
+  prescriber?: { name: string; reg: string };
+  rxDate?: string;
+  /** Approving a file another account already used needs a reason. */
+  reuseNote?: string;
+};
+
+const ymd = (t: number) => new Date(t + 5.5 * 3600e3).toISOString().slice(0, 10);
 
 /**
- * Records the reviewer's decision on the account. On "verified", orders waiting for this prescription start moving;
- * on "rejected", they keep waiting and the customer sees the note.
+ * Records the decision on the account. On "verified", orders waiting for this prescription start moving; on
+ * "rejected", they keep waiting and the customer sees the note. An approval needs the prescriber's name and
+ * registration number and the date on the prescription, which must be within the validity period (compliance.json
+ * "limits.rxValidDays"); approving a file already used on another account needs a written reason.
  */
 export async function decideRx(d: Decision) {
   const u = await loadUser(d.phone);
@@ -61,7 +95,25 @@ export async function decideRx(d: Decision) {
   if (!u || !rx || rx.id !== d.rxId) throw new HttpError(404, "That prescription is no longer on the account");
   if ((rx.status ?? "pending") !== "pending") throw new HttpError(409, `Already ${rx.status}`);
   const now = Date.now();
-  const next: Record<string, unknown> = { ...rx, status: d.decision, verifiedAt: now, doctor: { name: d.by, reg: d.reg ?? "" }, note: d.note ?? "", by: d.by };
+  const next: Record<string, unknown> = {
+    ...rx, status: d.decision, verifiedAt: now, note: d.note ?? "", by: d.reviewer.name,
+    doctor: { name: d.reviewer.name, reg: d.reviewer.reg }, reviewer: { id: d.reviewer.id, role: d.reviewer.role },
+  };
+  let sha: string | null = null;
+  if (d.decision === "verified") {
+    const e = rx.kind === "e";
+    const prescriber = e ? { name: d.reviewer.name, reg: d.reviewer.reg } : d.prescriber;
+    const rxDate = e ? ymd(now) : d.rxDate ?? "";
+    if (!prescriber?.name || !prescriber.reg) throw new HttpError(400, "Enter the prescribing doctor's name and registration number from the prescription");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rxDate)) throw new HttpError(400, "Enter the date written on the prescription");
+    const written = Date.parse(`${rxDate}T00:00:00+05:30`);
+    if (written > now + 864e5) throw new HttpError(400, "The prescription date is in the future");
+    const validUntil = written + LIMITS.rxValidDays * 864e5;
+    if (validUntil < now) throw new HttpError(400, `This prescription is older than ${LIMITS.rxValidDays} days. Ask the customer for a current one.`);
+    sha = typeof rx.fileId === "string" ? await fileSha(rx.fileId) : null;
+    if ((await otherUses(sha, d.phone)).length && !d.reuseNote) throw new HttpError(409, "This same file was already used on another account. Write why it is right to approve it again, or reject it.");
+    Object.assign(next, { prescriber, rxDate, validUntil, ...(d.reuseNote ? { reuseNote: d.reuseNote } : {}) });
+  }
   if (d.meds && d.meds.length) next.meds = d.meds;
   const orders = Array.isArray(u.data.orders) ? (u.data.orders as Record<string, unknown>[]) : [];
   u.data.orders = orders.map((o) => (o.rxId === d.rxId && d.decision === "verified" ? { ...o, rxPending: false, at: now } : o));
@@ -69,6 +121,11 @@ export async function decideRx(d: Decision) {
   u.rev += 1;
   u.updatedAt = now;
   await saveUser(u);
+  if (sha) {
+    const key = `rxsha:${sha}`;
+    const uses = (await dbGet<RxUse[]>("compliance", key)) ?? [];
+    await dbSet("compliance", key, [...uses, { phone: d.phone, rxId: d.rxId, at: now, by: d.reviewer.name }].slice(-50));
+  }
 }
 
 /**

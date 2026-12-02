@@ -3,7 +3,8 @@ import { dbDel, dbGet, dbList, dbSet, dbAdd } from "../db";
 import { HttpError } from "../http";
 import { loadRxFile } from "../rx";
 import { orderRows, updateUser, type UserDoc } from "../user";
-import { PHARMACIES, pharmacy, product } from "@/lib/data";
+import { LIMITS, PHARMACIES, needsCold, pharmacy, product } from "@/lib/data";
+import { expiryEnd, maxQtyFor, parseExpiry } from "@/lib/schedule";
 import type { Order } from "@/lib/store";
 import { stageOf } from "../tower/rules";
 import { getSettings } from "../tower/settings";
@@ -29,7 +30,11 @@ import { STORE_ROLE_NAME } from "./auth";
 
 type Off = { round: number; sentAt: number; until: number; answer?: "accepted" | "declined" | "timeout"; reason?: string; at?: number; by?: string };
 type Pack = { at: number; by: string; rxChecked?: boolean };
-type Ord = Order & { offers?: Record<string, Off>; packed?: Record<string, Pack>; pickupCode?: string; mmMsg?: unknown };
+/** Batch and expiry of each line, recorded at packing (for recalls and the H1 register). */
+export type BatchLine = { id: string; qty: number; batch: string; exp: string; gtin?: string };
+/** Cold-chain temperatures: at packing, any logger readings, and at hand-over to the customer. */
+export type ColdReading = { at: number; temp: number; by: string; where: "pack" | "pickup" | "device" | "delivery"; box?: string };
+type Ord = Order & { offers?: Record<string, Off>; packed?: Record<string, Pack>; pickupCode?: string; mmMsg?: unknown; batches?: Record<string, BatchLine[]>; cold?: ColdReading[] };
 type Unit = { n: number; stage: number; stops: string[]; rx: boolean };
 
 const MIN = 60_000;
@@ -186,7 +191,8 @@ export async function storeView(me: StoreUser) {
       ref: r.user_key, id: o.id, at: o.at, lane, speed: o.speed, stage,
       // Before accepting, a pharmacy sees the area only; the customer's first name appears once it has the order.
       customer: accepted ? String(r.cust_name ?? "Customer").split(" ")[0] : null, area: area(r.addr), note: accepted ? o.note ?? null : null,
-      lines: lines.map((l) => { const p = product(l.id); return { id: l.id, name: p?.name ?? l.id, qty: l.qty, price: l.price ?? p?.price ?? 0, mrp: p?.mrp ?? 0, rx: !!p?.rx, pack: (p as { size?: string } | undefined)?.size ?? "" }; }),
+      lines: lines.map((l) => { const p = product(l.id); return { id: l.id, name: p?.name ?? l.id, qty: l.qty, price: l.price ?? p?.price ?? 0, mrp: p?.mrp ?? 0, rx: !!p?.rx, sched: p?.sched ?? null, pack: (p as { size?: string } | undefined)?.size ?? "" }; }),
+      batches: o.batches?.[ph] ?? null, minShelfDays: LIMITS.minShelfDays,
       amount: lines.reduce((s, l) => s + (l.price ?? product(l.id)?.price ?? 0) * l.qty, 0),
       pay: o.pay, rx: hasRx(o, ph), rxPending: !!o.rxPending, rxFile: accepted && hasRx(o, ph) && me.role !== "counter",
       offer: off ? { until: off.until, answer: off.answer ?? null, reason: off.reason ?? null } : null,
@@ -194,7 +200,7 @@ export async function storeView(me: StoreUser) {
       issue: o.issue ? { kind: o.issue.kind, mine: o.issue.ph === ph } : null,
       packed: o.packed?.[ph] ?? null, pickupCode: o.packed?.[ph] ? o.pickupCode ?? null : null,
       rider: stage >= 1 ? (o.parcels?.find((p) => p.n === unit?.n)?.rider ?? o.rider ?? null)?.name ?? null : null,
-      coldChain: !!(o as { coldChain?: boolean }).coldChain,
+      coldChain: needsCold(o),
     });
   }
   const closed = (await dbGet<string>("tower", `closed:${ph}`)) === dayKey();
@@ -270,13 +276,50 @@ export async function storeAct(me: StoreUser, b: Record<string, unknown>) {
       const rx = hasRx(o, me.ph);
       if (rx && me.role !== "pharmacist") throw new HttpError(403, "Prescription items must be checked and signed off by the registered pharmacist");
       if (rx && b.rxChecked !== true) throw new HttpError(400, "Confirm you checked the prescription against the items");
-      next = { ...o, packed: { ...(o.packed ?? {}), [me.ph]: { at: now, by: me.name, rxChecked: rx || undefined } } };
-      detail = rx ? "Packed, sealed and prescription checked" : "Packed and sealed";
+      if (rx) {
+        // The prescription must still be valid on the day it is dispensed.
+        const cur = u.data.rx as { id?: string; status?: string; validUntil?: number } | null | undefined;
+        if (o.rxId && cur?.id === o.rxId && cur.status === "verified" && cur.validUntil && cur.validUntil < now) throw new HttpError(409, "The prescription on this order has expired. Call MedMate before packing.");
+      }
+      const batches = checkBatches(linesFor(o, me.ph), b.batches, now);
+      const cold = needsCold(o) ? [...(o.cold ?? []), checkColdPack(b.cold, me.name, now)] : o.cold;
+      next = { ...o, packed: { ...(o.packed ?? {}), [me.ph]: { at: now, by: me.name, rxChecked: rx || undefined } }, batches: { ...(o.batches ?? {}), [me.ph]: batches }, ...(cold ? { cold } : {}) };
+      detail = `${rx ? "Packed, sealed and prescription checked" : "Packed and sealed"} · batches ${batches.map((x) => `${product(x.id)?.name ?? x.id} ${x.batch} exp ${x.exp}`).join("; ")}${needsCold(o) ? ` · packed at ${cold?.at(-1)?.temp}°C` : ""}`;
     } else throw new HttpError(400, "Unknown action");
     u.data.orders = orders.map((x) => (x === o ? next : x));
   });
   await writeLog(who, { action: `store_${action}`, orderId, detail });
   return {};
+}
+
+/**
+ * Checks the batch and expiry recorded for every line at packing: one entry per line (from the pack's barcode or
+ * typed), an expiry far enough away (compliance.json "limits.minShelfDays"), and no more packs than the schedule cap.
+ */
+function checkBatches(lines: { id: string; qty: number }[], raw: unknown, now: number): BatchLine[] {
+  const list = Array.isArray(raw) ? (raw as Record<string, unknown>[]) : [];
+  return lines.map((l) => {
+    const name = product(l.id)?.name ?? l.id;
+    const cap = maxQtyFor(product(l.id)?.sched ?? null, LIMITS);
+    if (l.qty > cap) throw new HttpError(409, `${name}: ${l.qty} packs is above the limit of ${cap} for this medicine. Call MedMate before packing.`);
+    const e = list.find((x) => x.id === l.id);
+    const batch = clip(e?.batch, 20).toUpperCase();
+    if (!/^[A-Z0-9][A-Z0-9/.-]{0,19}$/.test(batch)) throw new HttpError(400, `Scan or type the batch number for ${name}`);
+    const exp = parseExpiry(clip(e?.exp, 10));
+    if (!exp) throw new HttpError(400, `Enter the expiry for ${name} as MM/YY`);
+    if (expiryEnd(exp) < now + LIMITS.minShelfDays * 864e5) throw new HttpError(409, `${name} (batch ${batch}) expires ${exp}: less than ${LIMITS.minShelfDays} days left. Use a fresher pack.`);
+    const gtin = clip(e?.gtin, 14);
+    return { id: l.id, qty: l.qty, batch, exp, ...(/^\d{8,14}$/.test(gtin) ? { gtin } : {}) };
+  });
+}
+
+/** The parcel's temperature at packing (°C, from the cold box display or a probe). Must be within 2–8 °C. */
+function checkColdPack(raw: unknown, by: string, now: number): ColdReading {
+  const c = (raw ?? {}) as { temp?: unknown; box?: unknown };
+  const temp = Number(c.temp);
+  if (c.temp === "" || c.temp === undefined || !Number.isFinite(temp)) throw new HttpError(400, "Enter the cold box temperature at packing (°C)");
+  if (temp < 2 || temp > 8) throw new HttpError(409, `${temp}°C is outside 2–8°C. Re-pack with a fresh gel pack before sealing.`);
+  return { at: now, temp: Math.round(temp * 10) / 10, by, where: "pack", box: clip(c.box, 30) || undefined };
 }
 
 /** The prescription for an order this pharmacy accepted, as a data URL. Pharmacists and owners only. */

@@ -77,10 +77,11 @@ export function OrderDrawer({ o, problems, me, now, claims, approvals = [], onCl
           </section>
         )}
 
-        {(o.sos || o.otpLocked || (o.unreachable && !o.returning) || o.coldChain) && me.canAct && (
+        {(o.sos || o.otpLocked || o.coldHeld || (o.unreachable && !o.returning) || o.coldChain) && me.canAct && (
           <section className="space-y-2 rounded-xl border-2 border-red/40 p-3">
             {o.sos && <Safety title={`SOS from ${o.sos.by || "the rider"} at ${clock(o.sos.at)}${o.sos.lat ? ` · ${o.sos.lat.toFixed(4)}, ${o.sos.lng?.toFixed(4)}` : ""}`} hint="Call the rider now. Call 112 if there is no answer. Then close the SOS with what happened." button="Close SOS" busy={busy} onSave={(why) => run({ action: "clear_sos", reason: why }, "SOS closed")} />}
             {o.otpLocked && <Safety title={`Delivery code locked after ${o.otpFails} wrong tries`} hint="Call the customer. Confirm who is at the door before unlocking. Prescription and cold-chain parcels go only to the patient or an adult family member." button="Unlock code" busy={busy} onSave={(why) => run({ action: "unlock_otp", reason: why }, "Delivery code unlocked")} />}
+            {o.coldHeld && <ColdDecision busy={busy} last={(o.cold as { temp: number; where: string }[]).filter((r) => r.temp < 2 || r.temp > 8).pop()} canReturn={o.stage === 2 && !o.returning} onSave={(decision, why) => run({ action: "cold_decision", decision, reason: why }, decision === "deliver" ? "Cleared: the rider can hand it over" : "Taking it back; the customer has been told")} />}
             {o.unreachable && !o.returning && (
               <div className="space-y-1.5">
                 <p className="t-title">Rider can't reach the customer · waiting since {clock(o.unreachable.at)}</p>
@@ -226,6 +227,23 @@ export function ApprovalCard({ a, me, busy, run }: { a: Snap["approvals"][number
           </div>
         ) : <p className="t-caption text-muted">Waiting for a shift lead or city manager.</p>}
     </section>
+  );
+}
+
+/** After an out-of-range cold-chain reading: call the pharmacist, then record their decision. */
+function ColdDecision({ busy, last, canReturn, onSave }: { busy: boolean; last?: { temp: number; where: string }; canReturn: boolean; onSave: (decision: "deliver" | "return", why: string) => void }) {
+  const [why, setWhy] = useState("");
+  const ok = why.trim().length >= 3 && !busy;
+  return (
+    <div className="space-y-1.5">
+      <p className="t-title text-red">Cold-chain reading {last ? `${last.temp}°C at ${last.where === "device" ? "the logger" : last.where}` : "out of range"} · hand-over held</p>
+      <p className="t-caption text-ink-2">The rider keeps the parcel sealed. Call the pharmacist: only they decide if the medicine is still safe. Record who you spoke to and what they said.</p>
+      <input className={`${field} w-full`} placeholder="Pharmacist's name and decision" value={why} onChange={(e) => setWhy(e.target.value)} aria-label="Pharmacist's decision" />
+      <div className="flex flex-wrap gap-2">
+        {canReturn && <Button small tone="danger" disabled={!ok} onClick={() => onSave("return", why)}>Take it back to the pharmacy</Button>}
+        <Button small disabled={!ok} onClick={() => onSave("deliver", why)}>Pharmacist says safe: hand over</Button>
+      </div>
+    </div>
   );
 }
 

@@ -2,6 +2,7 @@
 
 import catalogue from "./catalogue.json";
 import compliance from "./compliance.json";
+import { DEFAULT_LIMITS, scheduleOf, type Limits, type Schedule } from "./schedule";
 
 // Catalogue: prototype products plus a selection of ~1,650 from the Oct 2026 medicine master sheets
 // (scripts/import_oct2026.py). Photos in public/products, full monographs in public/details/<id>.json.
@@ -23,6 +24,8 @@ export type Product = {
   use?: string;
   /** Pack size as printed, e.g. "strip of 10 tablets". */
   size?: string;
+  /** Drug schedule, worked out from the composition (src/lib/schedule.ts). */
+  sched?: Schedule;
 };
 
 /** Full monograph for a product, from the medicine master sheet (public/details/<id>.json). */
@@ -87,9 +90,14 @@ export type Pharmacy = {
 /** Compliance overrides (src/lib/compliance.json): products that must be prescription-only, and products kept out of online ordering. */
 const HIDDEN = new Set(Object.values(compliance.hidden as Record<string, string[]>).flat());
 const RX_ONLY = new Set(compliance.rx);
-export const PRODUCTS = (catalogue as Product[])
+const SCHED_EXTRA = { h1: compliance.scheduleH1 as string[], x: compliance.scheduleX as string[] };
+/** Quantity caps, prescription validity and minimum shelf life (policy, compliance.json "limits"). */
+export const LIMITS: Limits = { ...DEFAULT_LIMITS, ...(compliance.limits as Partial<Limits>) };
+export const PRODUCTS: Product[] = (catalogue as Product[])
   .filter((p) => !HIDDEN.has(p.id) && !compliance.hiddenCategories.includes(p.cat))
-  .map((p) => (RX_ONLY.has(p.id) ? { ...p, rx: true } : p));
+  .map((p) => { const rx = RX_ONLY.has(p.id) || !!p.rx; const sched = scheduleOf({ ...p, rx }, SCHED_EXTRA); return { ...p, rx: rx || sched === "H1", sched }; })
+  // Schedule X and narcotic medicines are never sold online.
+  .filter((p) => p.sched !== "X");
 
 const CAT_NAMES: [string, string][] = [
   ["fever", "Fever & Pain"], ["cold", "Cough & Cold"], ["stomach", "Stomach"], ["antibiotic", "Antibiotics"],

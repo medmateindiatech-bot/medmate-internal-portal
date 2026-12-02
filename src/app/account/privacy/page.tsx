@@ -59,6 +59,54 @@ function StoredRow({ icon, title, value }: { icon: string; title: string; value:
   );
 }
 
+type Req = { id: string; at: number; kind: string; text: string; status: "open" | "done" | "declined"; dueAt: number; reply?: string; closedAt?: number };
+const day = (at: number) => new Date(at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+
+/** Privacy requests and complaints under the DPDP Act: a named person at MedMate answers each one by a set date. */
+function Requests() {
+  const [items, setItems] = useState<Req[] | null>(null);
+  const [kinds, setKinds] = useState<Record<string, string>>({});
+  const [days, setDays] = useState(30);
+  const [kind, setKind] = useState("");
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const load = async () => {
+    const r = await fetch("/api/privacy", { cache: "no-store" }).catch(() => null);
+    const d = r?.ok ? ((await r.json().catch(() => null)) as { items: Req[]; kinds: Record<string, string>; days: number } | null) : null;
+    if (d) { setItems(d.items); setKinds(d.kinds); setDays(d.days); } else setItems([]);
+  };
+  useEffect(() => { void load(); }, []);
+  const send = async () => {
+    setBusy(true); setNote(null);
+    const r = await fetch("/api/privacy", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, text }) }).catch(() => null);
+    const d = r ? ((await r.json().catch(() => ({}))) as { error?: string; dueAt?: number }) : { error: "No connection" };
+    setBusy(false);
+    if (!r || !r.ok) { setNote({ ok: false, text: d.error ?? "Could not send. Try again." }); return; }
+    setKind(""); setText("");
+    setNote({ ok: true, text: `Sent. We'll reply here by ${d.dueAt ? day(d.dueAt) : `${days} days from today`}.` });
+    await load();
+  };
+  const word = { open: "Open", done: "Done", declined: "Declined" } as const;
+  return (
+    <Group id="requests" label="Requests and complaints" note={`Ask to see, correct or erase your data, withdraw a consent, nominate someone to act for you, or complain. We answer within ${days} days.`}>
+      <div className="flex flex-col gap-3 px-4 py-3">
+        <div className="flex flex-wrap gap-2">{Object.entries(kinds).map(([k, v]) => <button key={k} type="button" onClick={() => setKind(k)} aria-pressed={kind === k} className={`press t-caption min-h-10 rounded-full px-3 ${kind === k ? "bg-green text-white" : "border border-line-2 text-ink-2"}`}>{v}</button>)}</div>
+        <textarea value={text} onChange={(e) => setText(e.target.value.slice(0, 1000))} rows={3} aria-label="Details" placeholder={kind === "nominate" ? "Name and mobile number of the person, and how they are related to you" : "Tell us what you need"} className="t-body rounded-xl border border-line-2 bg-mint-50 p-3 outline-none focus:border-green" />
+        {note && <p role={note.ok ? "status" : "alert"} className={`t-caption font-bold ${note.ok ? "text-green-700" : "text-red"}`}>{note.text}</p>}
+        <Btn block disabled={busy || !kind || text.trim().length < 5} onClick={send}>{busy ? "Sending…" : "Send request"}</Btn>
+      </div>
+      {items && items.length > 0 && items.map((q) => (
+        <div key={q.id} className="flex flex-col gap-1 px-4 py-3">
+          <p className="t-caption flex gap-2"><span className="flex-1 font-bold">{kinds[q.kind] ?? q.kind}</span><span className={`t-micro rounded-full px-2 py-0.5 ${q.status === "open" ? "bg-gold-50 text-gold-ink" : q.status === "done" ? "bg-mint-100 text-green-700" : "bg-surface-3 text-muted"}`}>{word[q.status]}</span></p>
+          <p className="t-caption text-ink-2">{q.text}</p>
+          {q.reply ? <p className="t-caption rounded-lg bg-mint-50 px-2 py-1 text-ink-2"><b>MedMate:</b> {q.reply}</p> : <p className="t-micro text-muted">Sent {day(q.at)} · reply due by {day(q.dueAt)}</p>}
+        </div>
+      ))}
+    </Group>
+  );
+}
+
 function PrivacyScreen() {
   const app = useApp();
   const router = useRouter();
@@ -134,6 +182,8 @@ function PrivacyScreen() {
         {GRIEVANCE_EMAIL && <a href={`mailto:${GRIEVANCE_EMAIL}?subject=${encodeURIComponent("Privacy request")}`} className="press flex items-center gap-3 px-4 py-3"><IconTile name="chat" /><span className="min-w-0 flex-1"><span className="t-title block">Ask about my data</span><span className="t-caption block truncate text-muted">{GRIEVANCE_EMAIL}</span></span><Icon name="chev-r" size={20} className="text-faint" /></a>}
         <button id="delete" type="button" onClick={() => setDel(true)} className="press flex w-full scroll-mt-4 items-center gap-3 px-4 py-3 text-left"><IconTile name="trash" tone="red" /><span className="min-w-0 flex-1"><span className="t-title block text-red">Delete my account</span><span className="t-caption block text-muted">Erase your account and personal data</span></span></button>
       </Group>
+
+      <Requests />
 
       {del && (
         <Modal onClose={() => { if (!busy) { setDel(false); setSure(false); } }}>

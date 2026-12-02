@@ -6,7 +6,7 @@ import { loadUserByKey, orderRows, saveUser, updateUser, type UserDoc } from "..
 import { needsCold, PHARMACIES, pharmacy, product } from "@/lib/data";
 import { cancelParcelPatch } from "@/lib/order-change";
 import type { Order } from "@/lib/store";
-import { byUrgency, CLAIM_MS, deadlineOf, isLive, problemsFor, stageOf, type Problem } from "./rules";
+import { byUrgency, CLAIM_MS, coldBreaches, deadlineOf, isLive, problemsFor, stageOf, type Problem } from "./rules";
 import { cancelText, creditText, delayText, parcelText, type CustomerMsg, type MsgKind } from "./messages";
 import { getSettings, visiblePharmacies, type Settings } from "./settings";
 import { can, ROLE_NAME, type Staff } from "./staff";
@@ -27,7 +27,8 @@ type Addr = { id?: string; label?: string; line?: string; lat?: number; lng?: nu
 /** `mmMsg` is the latest message from MedMate to the customer about this order (shown on the order screen and in notices). */
 type Ord = Order & {
   failNote?: string; cash?: { amount: number; at: number; by: Person }; cancelledBy?: string; mmMsg?: CustomerMsg;
-  otpFails?: number; otpLocked?: boolean; unreachable?: { at: number; calls?: number }; returning?: { at: number; by: string };
+  otpFails?: number; otpLocked?: boolean; unreachable?: { at: number; calls?: number }; returning?: { at: number; by: string; reason?: string };
+  coldCleared?: { at: number; by: string; why: string; decision: "deliver" | "return" };
   sos?: { at: number; by: string; lat?: number; lng?: number; cleared?: boolean }; coldChain?: boolean;
 };
 const msg = (kind: MsgKind, text: string): CustomerMsg => ({ at: Date.now(), kind, text });
@@ -133,7 +134,7 @@ function view({ key, phone, name, addr, o, rxStatus }: LiveRow, riderLoc: { lat:
     parcels: (o.parcels ?? []).map((p) => ({ n: p.n, stops: p.stops.map((id) => ({ id, name: pharmacy(id).name })), amount: p.amount, rx: p.rx, stage: p.stage, stageAt: p.stageAt, rider: p.rider ?? null, delayed: !!p.delayed, cancelled: !!p.cancelled })),
     cash: o.cash ?? null, walletUsed: o.walletUsed ?? 0, mmMsg: o.mmMsg ?? null, rating: o.rating?.stars ?? null, ret: o.ret ? { status: o.ret.status, reason: o.ret.reason } : null,
     riderLoc,
-    coldChain: needsCold(o), otpLocked: !!o.otpLocked, otpFails: o.otpFails ?? 0, unreachable: o.unreachable ?? null, returning: o.returning ?? null,
+    coldChain: needsCold(o), cold: (o as { cold?: unknown[] }).cold ?? [], coldHeld: coldBreaches(o as Parameters<typeof coldBreaches>[0]).length > 0, coldCleared: o.coldCleared ?? null, otpLocked: !!o.otpLocked, otpFails: o.otpFails ?? 0, unreachable: o.unreachable ?? null, returning: o.returning ?? null,
     sos: o.sos && !o.sos.cleared ? o.sos : null,
   };
 }
@@ -490,6 +491,24 @@ export async function act(s: Staff, b: ActBody): Promise<Record<string, unknown>
       if (!o.otpLocked) throw new HttpError(409, "The delivery code isn't locked");
       await saveOrder(u, orders, { ...o, otpLocked: undefined, otpFails: 0 });
       await log(s, { action: "unlock_otp", orderId, detail: `Delivery code unlocked: ${why}` });
+      return {};
+    }
+    case "cold_decision": {
+      // After an out-of-range reading the rider holds the sealed parcel. The pharmacist decides; the tower records it.
+      actor();
+      const why = needReason(b, "Name the pharmacist you spoke to and what they said");
+      const decision: "deliver" | "return" | null = b.decision === "deliver" ? "deliver" : b.decision === "return" ? "return" : null;
+      if (!decision) throw new HttpError(400, "Choose deliver or take back");
+      const { u, o, orders } = await orderOf(ref, orderId, s);
+      const hot = coldBreaches(o as Parameters<typeof coldBreaches>[0]);
+      if (!hot.length) throw new HttpError(409, "No cold-chain reading is waiting for a decision");
+      const at = Date.now();
+      const cleared = { at, by: s.name, why, decision };
+      const next: Ord = decision === "return" && stageOf(o) === 2 && !o.returning
+        ? { ...o, coldCleared: cleared, returning: { at, by: s.name, reason: "Cold-chain temperature out of range" }, mmMsg: msg("return", "Your medicine got too warm or too cold on the way, so we are not handing it over. It is going back to the pharmacy and you won't be charged. We'll call you to send a fresh one.") }
+        : { ...o, coldCleared: cleared };
+      await saveOrder(u, orders, next);
+      await log(s, { action: "cold_decision", orderId, detail: `Cold-chain ${hot[hot.length - 1].temp}°C: ${decision === "deliver" ? "cleared to hand over" : "taking it back"} (${why})` });
       return {};
     }
     case "approve_return": {

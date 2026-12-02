@@ -3,6 +3,7 @@ import { HttpError } from "./http";
 import { bumpChange, sql, tx, type Runner } from "./pg";
 import type { SyncKey } from "./schema";
 import { isLive, stageOf, type RuleOrder } from "./tower/rules";
+import { recordDispensing } from "./register";
 
 export type UserDoc = {
   phone: string;
@@ -85,6 +86,8 @@ export async function saveUser(u: UserDoc): Promise<void> {
     await projectOrders(q, key, u);
   });
   loadedRev.set(u, u.rev);
+  // Schedule H1 register entries this save made due. Logged, never thrown: the save itself already succeeded.
+  await recordDispensing(u).catch((e) => console.error("H1 register:", e));
 }
 
 /** Load, change and save, trying again (up to 3 times) if the record changed in between. `fn` may throw to stop. */

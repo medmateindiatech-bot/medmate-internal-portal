@@ -12,12 +12,12 @@
 export type Level = "red" | "amber" | "grey";
 export type Rule =
   | "confirm" | "customer" | "rx" | "rider" | "pickup" | "gps" | "riderfail" | "late" | "delayed" | "stuck"
-  | "cold" | "otp" | "sos" | "unreachable" | "returning" | "approval" | "storequiet" | "cash";
+  | "cold" | "coldtemp" | "otp" | "sos" | "unreachable" | "returning" | "approval" | "storequiet" | "cash";
 
 /** Spec rule code for each rule, shown beside the problem so the team can look it up. */
 export const RULE_CODE: Record<Rule, string> = {
   confirm: "E1", customer: "E2", rx: "E3", rider: "E5", pickup: "E6", gps: "E7", cold: "E8", riderfail: "E9", unreachable: "E9", returning: "E9",
-  late: "E10", delayed: "E10", otp: "E12", sos: "E13", storequiet: "E14", cash: "E15", stuck: "E16", approval: "A1",
+  late: "E10", delayed: "E10", coldtemp: "E17", otp: "E12", sos: "E13", storequiet: "E14", cash: "E15", stuck: "E16", approval: "A1",
 };
 
 /** Starting timers (minutes unless the name says otherwise). Express orders use the `Fast` values. */
@@ -46,6 +46,10 @@ export type RuleOrder = {
   rider?: Person; parcels?: RuleParcel[];
   /** Must stay cold: delivered within `coldLimit` minutes of leaving the pharmacy fridge. */
   coldChain?: boolean;
+  /** Cold-box temperatures (°C): at packing, from a logger, at pickup and at hand-over. Outside 2–8 °C is a breach. */
+  cold?: { at: number; temp: number; where: string; by?: string }[];
+  /** Set when MedMate (with the pharmacist) decided what to do after an out-of-range reading. Earlier breaches are handled. */
+  coldCleared?: { at: number; by: string; why: string; decision: "deliver" | "return" };
   /** Wrong delivery codes entered by the rider; `otpLocked` after `otpMaxTries`. */
   otpFails?: number; otpLocked?: boolean;
   /** The rider pressed SOS on this trip. */
@@ -102,6 +106,11 @@ export function problemsFor(o: RuleOrder, ctx: Ctx): Problem[] {
 
   // Safety first: these outrank everything else on the order.
   if (o.sos && !o.sos.cleared) add("sos", "red", `${o.sos.by || "The rider"} pressed SOS`, o.sos.at);
+  const hot = coldBreaches(o);
+  if (hot.length) {
+    const r = hot[hot.length - 1];
+    add("coldtemp", "red", `Cold-chain breach: ${r.temp}°C at ${r.where === "device" ? "logger reading" : r.where} (must stay 2–8°C). Do not hand over: hold, call the pharmacist`, r.at);
+  }
   if (o.otpLocked) add("otp", "red", `Delivery code entered wrong ${o.otpFails ?? T.otpMaxTries} times: check who is at the door`, now);
 
   // Order-wide: the customer must answer, a prescription is waiting, or the promise is slipping.
@@ -169,3 +178,9 @@ export const byUrgency = (a: Problem, b: Problem) => RANK[a.level] - RANK[b.leve
 
 /** A claim lasts this long after the agent's last action on it, so a problem is never stuck with someone who left. */
 export const CLAIM_MS = 5 * MIN;
+
+/** Cold-chain readings outside 2–8 °C that MedMate hasn't decided on yet. While any exist the hand-over is held. */
+export function coldBreaches(o: { cold?: { at: number; temp: number; where: string; by?: string }[]; coldCleared?: { at: number } }) {
+  const after = o.coldCleared?.at ?? 0;
+  return (o.cold ?? []).filter((r) => (r.temp < 2 || r.temp > 8) && r.at > after);
+}

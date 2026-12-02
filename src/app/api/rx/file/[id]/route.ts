@@ -9,7 +9,7 @@ export const GET = handle(async (req) => {
   const f = await loadRxFile(id);
   if (!f) throw new HttpError(404, "File not found");
   const owner = await sessionPhone();
-  if (owner !== f.phone) requireReviewer(req);
+  if (owner !== f.phone) await requireReviewer(req);
   return new Response(Buffer.from(f.b64, "base64"), {
     headers: { "Content-Type": f.mime, "Cache-Control": "private, no-store", "Content-Disposition": `inline; filename="prescription.${f.mime === "application/pdf" ? "pdf" : "jpg"}"`, "X-Content-Type-Options": "nosniff" },
   });

@@ -20,6 +20,7 @@ export const FIX: Record<Rule, string> = {
   confirm: "Call the pharmacy, or ask the customer to switch pharmacy",
   customer: "Call the customer; remove the item if there is still no answer",
   rx: "Ping the pharmacist on the Rx desk, or offer a doctor call",
+  coldtemp: "Tell the rider not to hand it over; the pharmacist decides whether to replace it. Log it in Compliance → Cold chain",
   rider: "Assign a rider, or ask Fleet for one in this area",
   pickup: "Call the pharmacy and the rider",
   gps: "Call the rider; reassign if there is no answer in 2 min",

@@ -19,6 +19,7 @@ export async function seedTowerDemo(onTestSite = false) {
   type L = { id: string; qty: number; price: number };
   const dolo: L = { id: "p1", qty: 2, price: 28 }, crocin: L = { id: "p2", qty: 1, price: 25 }, vicks: L = { id: "p5", qty: 1, price: 38 };
   const volini: L = { id: "p4", qty: 1, price: 118 }, rxMed: L = { id: "DRS003256", qty: 1, price: 47 }, insulin: L = { id: "p1", qty: 1, price: 28 };
+  const h1Med: L = { id: "ab6", qty: 1, price: 120 }; // cefixime: Schedule H1, goes in the H1 register when packed
   const total = (lines: L[]) => lines.reduce((s, l) => s + l.price * l.qty, 0) + 5;
   const o = (id: string, lines: L[], extra: Record<string, unknown>) => ({
     id, at: ago(10), phId: "hf", lines: lines.map((l) => ({ ...l, ph: (extra.phId as string) ?? "hf" })), total: total(lines), pay: "cod", speed: "standard", eta: 15, dest: "a1", code: "4821", ...extra,
@@ -44,7 +45,7 @@ export async function seedTowerDemo(onTestSite = false) {
       ] },
     o("NM-TD0013", [insulin], { at: ago(40), stage: 2, stageAt: [ago(40), ago(38), ago(37)], rider: deepa, coldChain: true, dest: "a3" }), // cold-chain near its limit
     o("NM-TD0014", [dolo, vicks], { at: now, stage: 0, stageAt: [now], dest: "a1" }), // fresh: HealthFirst has 90 s to accept
-    o("NM-TD0015", [rxMed], { at: now, phId: "ss", stage: 0, stageAt: [now], rxPending: true, rxId: "UP-DEMO15", dest: "a3" }), // fresh, prescription
+    o("NM-TD0015", [h1Med], { at: now, phId: "ss", stage: 0, stageAt: [now], rxPending: true, rxId: "UP-DEMO15", dest: "a3" }), // fresh, prescription
   ];
   const u = (await loadUser(DEMO_PHONE)) ?? (await createUser(DEMO_PHONE));
   u.data = {
@@ -59,7 +60,7 @@ export async function seedTowerDemo(onTestSite = false) {
     ],
     addressId: "a1",
     // An uploaded prescription waiting at the Rx desk, for order NM-TD0015 (no file: the desk shows it as text only).
-    rx: { id: "UP-DEMO15", kind: "upload", status: "pending", meds: ["DRS003256"], at: now },
+    rx: { id: "UP-DEMO15", kind: "upload", status: "pending", meds: ["ab6"], at: now },
     orders,
     wallet: typeof u.data.wallet === "number" ? u.data.wallet : 0,
   };

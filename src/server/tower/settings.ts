@@ -28,6 +28,13 @@ export type Settings = {
    * The others keep the old way (MedMate staff confirm by phone), so turning the dashboard on is store by store.
    */
   dashboardStores: string[];
+  /**
+   * Compliance targets: days to answer a customer's privacy request or complaint (DPDP Rules allow at most 90; we aim
+   * lower), days to answer a rider's concern, and years without use after which an account is flagged for erasure.
+   */
+  compliance: { grievanceDays: number; concernDays: number; inactiveYears: number };
+  /** What a rider earns per delivered trip (₹) until real payouts exist, and the Karnataka welfare fee (% of payout). */
+  riderPay: { perTrip: number; welfareFeePct: number };
   updatedAt?: number;
   updatedBy?: string;
 };
@@ -48,6 +55,9 @@ export const DEFAULT_SETTINGS: Settings = {
   scopes: { asha: { city: "blr", zones: ["blr-south"] }, vikram: { city: "blr" }, meera: { city: "blr" } },
   // Locally every demo pharmacy uses the dashboard; on a deployment none does until a manager turns it on.
   dashboardStores: process.env.NETLIFY || process.env.NODE_ENV === "production" ? [] : PHARMACIES.map((p) => p.id),
+  compliance: { grievanceDays: 30, concernDays: 14, inactiveYears: 3 },
+  // The notified Karnataka rate must be confirmed with the labour department; 1% is a placeholder.
+  riderPay: { perTrip: 40, welfareFeePct: 1 },
 };
 
 export async function getSettings(): Promise<Settings> {
@@ -57,6 +67,8 @@ export async function getSettings(): Promise<Settings> {
     timers: { ...DEFAULT_SETTINGS.timers, ...(s?.timers ?? {}) },
     creditLimit: { ...DEFAULT_SETTINGS.creditLimit, ...(s?.creditLimit ?? {}) },
     approvals: { ...DEFAULT_SETTINGS.approvals, ...(s?.approvals ?? {}) },
+    compliance: { ...DEFAULT_SETTINGS.compliance, ...(s?.compliance ?? {}) },
+    riderPay: { ...DEFAULT_SETTINGS.riderPay, ...(s?.riderPay ?? {}) },
   };
 }
 
@@ -109,7 +121,15 @@ export async function saveSettings(by: Staff, input: unknown): Promise<Settings>
     scopes[id] = { city, zones: zones.length ? zones : undefined };
   }
   const dashboardStores = (Array.isArray(b.dashboardStores) ? b.dashboardStores : cur.dashboardStores).filter((p) => known.has(p));
-  const next: Settings = { timers, creditLimit, approvals, riderCashLimit, cities, scopes, dashboardStores, updatedAt: Date.now(), updatedBy: by.name };
+  const compliance = {
+    grievanceDays: num(b.compliance?.grievanceDays ?? cur.compliance.grievanceDays, 1, 90, "Days to answer a privacy request"),
+    concernDays: num(b.compliance?.concernDays ?? cur.compliance.concernDays, 1, 60, "Days to answer a rider concern"),
+    inactiveYears: num(b.compliance?.inactiveYears ?? cur.compliance.inactiveYears, 1, 10, "Years before an unused account is flagged"),
+  };
+  const pctIn = Number(b.riderPay?.welfareFeePct ?? cur.riderPay.welfareFeePct);
+  if (!Number.isFinite(pctIn) || pctIn < 0 || pctIn > 5) throw new HttpError(400, "Welfare fee must be between 0 and 5 per cent");
+  const riderPay = { perTrip: num(b.riderPay?.perTrip ?? cur.riderPay.perTrip, 0, 1000, "Rider pay per trip"), welfareFeePct: Math.round(pctIn * 100) / 100 };
+  const next: Settings = { timers, creditLimit, approvals, riderCashLimit, cities, scopes, dashboardStores, compliance, riderPay, updatedAt: Date.now(), updatedBy: by.name };
   await dbSet("tower", "settings", next);
   return next;
 }

@@ -1,3 +1,4 @@
+import { logConsent } from "@/server/compliance";
 import { dbDel, keyOf } from "@/server/db";
 import { handle, HttpError, json, readJson, requirePhone } from "@/server/http";
 import { sanitize } from "@/server/schema";
@@ -26,6 +27,7 @@ export const PUT = handle(async (req) => {
   if (body.baseRev !== u.rev) return json({ conflict: true, rev: u.rev, data: u.data }, 409);
   const s = sanitize(body.data);
   if (!s.ok) throw new HttpError(400, s.error);
+  const consentBefore = u.data.consent;
   u.data = { ...u.data, ...s.data };
   u.rev += 1;
   u.updatedAt = Date.now();
@@ -36,6 +38,8 @@ export const PUT = handle(async (req) => {
     const now = await loadUser(phone);
     return json({ conflict: true, rev: now?.rev ?? 0, data: now?.data ?? {} }, 409);
   }
+  // Proof of consent (DPDP Act): every change to the customer's choices is kept with its time and notice version.
+  if ("consent" in s.data) await logConsent(phone, consentBefore, u.data.consent).catch((e) => console.error("consent log:", e));
   return json({ ok: true, rev: u.rev });
 });
 

@@ -7,14 +7,14 @@ import { decideReturn, openReturns } from "@/server/fulfil";
 /** Problems customers reported after delivery, waiting for a decision. */
 export const GET = handle(async (req) => {
   await rateLimit("review-ip", clientIp(req), 240, 10 * 60_000);
-  requireReviewer(req);
+  await requireReviewer(req);
   return json({ items: await openReturns() });
 });
 
 /** `{ phone, orderId, decision: approve | decline | replaced, amount?, pickup?, note? }` */
 export const POST = handle(async (req) => {
   await rateLimit("review-ip", clientIp(req), 240, 10 * 60_000);
-  requireReviewer(req);
+  await requireReviewer(req);
   let b: Record<string, unknown>;
   try { b = (await req.json()) as Record<string, unknown>; } catch { throw new HttpError(400, "Invalid JSON"); }
   const decision = (["approve", "decline", "replaced"] as const).find((x) => x === b?.decision);

@@ -6,8 +6,10 @@ import { PRODUCTS, inr, pharmacy, product } from "@/lib/data";
 import type { MedRequest, RequestStatus } from "@/lib/requests";
 
 /**
- * The prescription review queue for MedMate's pharmacist or doctor. Not part of the customer app: it is reached by
- * its address and the review key (REVIEW_SECRET). Every decision lands on the customer's account at once.
+ * The prescription review queue for MedMate's pharmacists and doctors. Not part of the customer app. Each person signs
+ * in with their own staff ID and PIN (REVIEW_STAFF), so every decision carries their name and registration number;
+ * desk staff can work orders and requests but cannot decide prescriptions. Every decision lands on the customer's
+ * account at once.
  */
 type LiveOrder = { phone: string; rxStatus: string | null; address: { label?: string; line?: string; receiver?: string; phone?: string } | null; order: { id: string; at: number; phId: string; lines: { id: string; qty: number; price?: number }[]; total: number; pay: string; speed: string; note?: string; rxPending?: boolean; stage: number; rider?: { name: string; phone: string }; delayed?: boolean; issue?: { kind: string; id?: string; ph: string; at: number }; parcels?: DeskParcel[] } };
 type DeskParcel = { n: number; stops: string[]; ids: string[]; amount: number; rx: boolean; stage: number; rider?: { name: string; phone: string }; delayed?: boolean; cancelled?: boolean };
@@ -15,9 +17,15 @@ type OpenRequest = { phone: string; request: MedRequest; address: { label?: stri
 type Lead = { id: string; shop: string; phone: string; area: string; at: number };
 type DeskReturn = { id: string; at: number; items: { id: string; qty: number }[]; reason: string; note?: string; want: "refund" | "replace"; status: string; amount?: number; refundTo?: string; pickup?: boolean; pickedAt?: number; decision?: string };
 type DoneOrder = { phone: string; order: { id: string; at: number; phId: string; total: number; pay?: string; stageAt?: number[]; lines: { id: string; qty: number; price?: number }[]; rider?: { name: string; phone: string }; rating?: { stars: number; tags: string[] }; cash?: { amount: number; by: { name: string } }; ret?: DeskReturn } };
-type Item = { phone: string; orderIds: string[]; rx: { id: string; kind: "e" | "upload"; meds: string[]; at: number; fileId?: string; consult?: { mode: string } } };
+type Item = { phone: string; orderIds: string[]; reused: { phone: string; at: number; by: string }[]; rx: { id: string; kind: "e" | "upload"; meds: string[]; at: number; fileId?: string; consult?: { mode: string } } };
+type Me = { name: string; role: string; reg: string; canDecide: boolean };
+type Session = { user: { id: string; name: string; roleName: string } | null; ready: boolean; key: boolean; demo: { id: string; name: string; role: string; pin: string }[] | null };
 
 const KEY = "medmate-review-key";
+/** The old shared key, sent only when someone opened the desk with it (signed-in staff use their session cookie). */
+const rk = (k: string): Record<string, string> => (k && k !== SESSION ? { "x-review-secret": k } : {});
+const SESSION = "session";
+const SCHED_TAG: Record<string, string> = { H1: "Schedule H1", H: "Rx" };
 
 export default function Review() {
   const [key, setKey] = useState("");
@@ -29,21 +37,31 @@ export default function Review() {
   const [returns, setReturns] = useState<DoneOrder[]>([]);
   const [delivered, setDelivered] = useState<DoneOrder[]>([]);
   const [err, setErr] = useState("");
-  const [me, setMe] = useState({ name: "", reg: "" });
+  const [me, setMe] = useState<Me | null>(null);
+  const [validDays, setValidDays] = useState(180);
+  const [sess, setSess] = useState<Session | null>(null);
+  const [login, setLogin] = useState({ id: "", pin: "" });
+  const [useKey, setUseKey] = useState(false);
   useEffect(() => {
-    try { setKey(sessionStorage.getItem(KEY) ?? ""); setMe(JSON.parse(localStorage.getItem("medmate-reviewer") ?? '{"name":"","reg":""}')); } catch { /* storage blocked */ }
+    fetch("/api/review/session", { cache: "no-store" }).then((r) => r.json()).then((d: Session) => {
+      setSess(d);
+      if (d.user) setKey(SESSION);
+      else try { const k = sessionStorage.getItem(KEY) ?? ""; if (k && d.key) setKey(k); } catch { /* storage blocked */ }
+    }).catch(() => setSess({ user: null, ready: false, key: false, demo: null }));
   }, []);
   const load = useCallback(async (k: string) => {
     setErr("");
-    const r = await fetch("/api/review/rx", { headers: { "x-review-secret": k }, cache: "no-store" });
-    const d = (await r.json().catch(() => ({}))) as { items?: Item[]; error?: string };
+    const r = await fetch("/api/review/rx", { headers: rk(k), cache: "no-store" });
+    const d = (await r.json().catch(() => ({}))) as { items?: Item[]; error?: string; me?: Me; rxValidDays?: number };
     if (!r.ok) { setItems(null); setErr(d.error ?? "Could not load"); return false; }
     setItems(d.items ?? []);
-    fetch("/api/review/leads", { headers: { "x-review-secret": k }, cache: "no-store" }).then((x) => x.json()).then((x: { items?: Lead[] }) => setLeads(x.items ?? [])).catch(() => {});
-    fetch("/api/review/orders", { headers: { "x-review-secret": k }, cache: "no-store" }).then((x) => x.json()).then((x: { items?: LiveOrder[] }) => setOrders(x.items ?? [])).catch(() => {});
-    fetch("/api/review/requests", { headers: { "x-review-secret": k }, cache: "no-store" }).then((x) => x.json()).then((x: { items?: OpenRequest[] }) => setRequests(x.items ?? [])).catch(() => {});
-    fetch("/api/review/returns", { headers: { "x-review-secret": k }, cache: "no-store" }).then((x) => x.json()).then((x: { items?: DoneOrder[] }) => setReturns(x.items ?? [])).catch(() => {});
-    fetch("/api/review/delivered", { headers: { "x-review-secret": k }, cache: "no-store" }).then((x) => x.json()).then((x: { items?: DoneOrder[] }) => setDelivered(x.items ?? [])).catch(() => {});
+    if (d.me) setMe(d.me);
+    if (d.rxValidDays) setValidDays(d.rxValidDays);
+    fetch("/api/review/leads", { headers: rk(k), cache: "no-store" }).then((x) => x.json()).then((x: { items?: Lead[] }) => setLeads(x.items ?? [])).catch(() => {});
+    fetch("/api/review/orders", { headers: rk(k), cache: "no-store" }).then((x) => x.json()).then((x: { items?: LiveOrder[] }) => setOrders(x.items ?? [])).catch(() => {});
+    fetch("/api/review/requests", { headers: rk(k), cache: "no-store" }).then((x) => x.json()).then((x: { items?: OpenRequest[] }) => setRequests(x.items ?? [])).catch(() => {});
+    fetch("/api/review/returns", { headers: rk(k), cache: "no-store" }).then((x) => x.json()).then((x: { items?: DoneOrder[] }) => setReturns(x.items ?? [])).catch(() => {});
+    fetch("/api/review/delivered", { headers: rk(k), cache: "no-store" }).then((x) => x.json()).then((x: { items?: DoneOrder[] }) => setDelivered(x.items ?? [])).catch(() => {});
     return true;
   }, []);
   useEffect(() => { if (key) void load(key); }, [key, load]);
@@ -54,9 +72,23 @@ export default function Review() {
   }, [key, load]);
 
   const signIn = async () => {
-    if (await load(typed)) { setKey(typed); try { sessionStorage.setItem(KEY, typed); } catch { /* storage blocked */ } }
+    if (useKey) {
+      if (await load(typed)) { setKey(typed); try { sessionStorage.setItem(KEY, typed); } catch { /* storage blocked */ } }
+      return;
+    }
+    setErr("");
+    const r = await fetch("/api/review/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(login) });
+    const d = (await r.json().catch(() => ({}))) as { error?: string };
+    if (!r.ok) return setErr(d.error ?? "Could not sign in");
+    setLogin({ id: "", pin: "" });
+    if (await load(SESSION)) setKey(SESSION);
   };
-  const saveMe = (m: typeof me) => { setMe(m); try { localStorage.setItem("medmate-reviewer", JSON.stringify(m)); } catch { /* storage blocked */ } };
+  const signOut = async () => {
+    if (key === SESSION) await fetch("/api/review/session", { method: "DELETE" }).catch(() => {});
+    setKey(""); setItems(null); setMe(null);
+    try { sessionStorage.removeItem(KEY); } catch { /* ignore */ }
+  };
+  const field = "h-12 rounded-xl border border-line-2 bg-mint-50 px-3 outline-none focus:border-green";
 
   if (!key || items === null)
     return (
@@ -64,12 +96,31 @@ export default function Review() {
         <Wordmark size={28} dark />
         <p className="t-eyebrow text-gold">Prescription review</p>
         <form className="flex w-full max-w-sm flex-col gap-3 rounded-3xl bg-surface p-5 text-ink" onSubmit={(e) => { e.preventDefault(); void signIn(); }}>
-          <label className="flex flex-col gap-1.5"><span className="t-caption text-ink-2">Review key</span>
-            <input type="password" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="current-password" className="h-12 rounded-xl border border-line-2 bg-mint-50 px-3 outline-none focus:border-green" />
-          </label>
+          {useKey ? (
+            <label className="flex flex-col gap-1.5"><span className="t-caption text-ink-2">Review key (desk work only; cannot approve prescriptions)</span>
+              <input type="password" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="current-password" className={field} />
+            </label>
+          ) : (
+            <>
+              <label className="flex flex-col gap-1.5"><span className="t-caption text-ink-2">Staff ID</span>
+                <input value={login.id} onChange={(e) => setLogin({ ...login, id: e.target.value })} autoComplete="username" autoCapitalize="none" className={field} />
+              </label>
+              <label className="flex flex-col gap-1.5"><span className="t-caption text-ink-2">PIN</span>
+                <input type="password" inputMode="numeric" value={login.pin} onChange={(e) => setLogin({ ...login, pin: e.target.value })} autoComplete="current-password" className={field} />
+              </label>
+            </>
+          )}
           {err && <p className="t-caption font-bold text-red" role="alert">{err}</p>}
-          <Btn block onClick={signIn} disabled={!typed}>Open the queue</Btn>
-          <p className="t-caption text-muted">For MedMate pharmacists and doctors only.</p>
+          <Btn block onClick={signIn} disabled={useKey ? !typed : !login.id || !login.pin}>{useKey ? "Open the queue" : "Sign in"}</Btn>
+          {sess && !sess.ready && !useKey && <p className="t-caption font-bold text-red">No Rx desk accounts are set up on this site yet (REVIEW_STAFF).</p>}
+          {sess?.key && <button type="button" className="t-btn-s self-start text-green" onClick={() => { setUseKey(!useKey); setErr(""); }}>{useKey ? "Sign in with your staff ID instead" : "Use the old review key"}</button>}
+          <p className="t-caption text-muted">For MedMate pharmacists, doctors and desk staff. Every decision is recorded with your name and registration number.</p>
+          {sess?.demo && (
+            <div className="t-caption flex flex-col gap-1 rounded-xl bg-mint-50 p-3">
+              <p className="font-bold">Demo accounts (this computer only)</p>
+              {sess.demo.map((d) => <button key={d.id} type="button" className="text-left text-green" onClick={() => { setUseKey(false); setLogin({ id: d.id, pin: d.pin }); }}>{d.name} · {d.role} · {d.id} / {d.pin}</button>)}
+            </div>
+          )}
         </form>
       </main>
     );
@@ -77,15 +128,12 @@ export default function Review() {
   return (
     <main className="flex flex-1 flex-col gap-4 bg-page pb-10">
       <section className="brand-zone rounded-b-[32px] px-4 pb-6 pt-4 text-white">
-        <div className="flex items-center gap-3"><Wordmark size={22} dark /><span className="t-eyebrow flex-1 text-gold">Pharmacy desk</span><button type="button" className="t-btn-s text-mint-200" onClick={() => { setKey(""); setItems(null); try { sessionStorage.removeItem(KEY); } catch { /* ignore */ } }}>Sign out</button></div>
+        <div className="flex items-center gap-3"><Wordmark size={22} dark /><span className="t-eyebrow flex-1 text-gold">Pharmacy desk</span><button type="button" className="t-btn-s text-mint-200" onClick={() => void signOut()}>Sign out</button></div>
         <p className="t-hero mt-4">{items.length + orders.length + requests.length === 0 ? <>Nothing <span className="text-gold">waiting</span></> : <>{orders.length} live {orders.length === 1 ? "order" : "orders"} · {items.length} {items.length === 1 ? "prescription" : "prescriptions"}{requests.length > 0 ? ` · ${requests.length} ${requests.length === 1 ? "request" : "requests"}` : ""} <span className="text-gold">to review</span></>}</p>
-        <div className="mt-3 flex gap-2">
-          <input placeholder="Your name (shown to the customer)" value={me.name} onChange={(e) => saveMe({ ...me, name: e.target.value })} className="h-10 min-w-0 flex-1 rounded-xl bg-white/10 px-3 text-white outline-none placeholder:text-mint-300" />
-          <input placeholder="Reg. no." value={me.reg} onChange={(e) => saveMe({ ...me, reg: e.target.value })} className="h-10 w-28 rounded-xl bg-white/10 px-3 text-white outline-none placeholder:text-mint-300" />
-        </div>
+        {me && <p className="t-caption mt-2 text-mint-200">Signed in as <b className="text-white">{me.name}</b> · {me.role === "desk" ? "Desk staff (cannot decide prescriptions)" : `${me.role === "doctor" ? "Doctor" : "Registered pharmacist"} · Reg. ${me.reg}`}</p>}
       </section>
       {err && <p className="t-caption mx-4 rounded-xl bg-red-bg px-3 py-2 font-bold text-red" role="alert">{err}</p>}
-      {items.map((it) => <Case key={it.rx.id + it.phone} it={it} reviewer={me} secret={key} onDone={() => load(key)} />)}
+      {items.map((it) => <Case key={it.rx.id + it.phone} it={it} canDecide={!!me?.canDecide} validDays={validDays} secret={key} onDone={() => load(key)} />)}
       {items.length === 0 && <p className="px-6 text-center text-muted">New uploads and call requests appear here within 20 seconds.</p>}
       {orders.length > 0 && <h2 className="t-h3 px-4 pt-2">Live <span className="text-green">orders</span></h2>}
       {orders.map((lo) => <OrderCase key={lo.order.id + lo.phone} lo={lo} secret={key} onDone={() => load(key)} />)}
@@ -112,8 +160,10 @@ export default function Review() {
   );
 }
 
-function Case({ it, reviewer, secret, onDone }: { it: Item; reviewer: { name: string; reg: string }; secret: string; onDone: () => void }) {
+function Case({ it, canDecide, validDays, secret, onDone }: { it: Item; canDecide: boolean; validDays: number; secret: string; onDone: () => void }) {
   const [note, setNote] = useState("");
+  const [presc, setPresc] = useState({ name: "", reg: "", date: "" });
+  const [reuseNote, setReuseNote] = useState("");
   const [meds, setMeds] = useState<string[]>(it.rx.meds);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
@@ -123,7 +173,7 @@ function Case({ it, reviewer, secret, onDone }: { it: Item; reviewer: { name: st
   useEffect(() => {
     if (!open || !it.rx.fileId || src) return;
     let url = "";
-    fetch(`/api/rx/file/${it.rx.fileId}`, { headers: { "x-review-secret": secret } }).then(async (r) => {
+    fetch(`/api/rx/file/${it.rx.fileId}`, { headers: rk(secret) }).then(async (r) => {
       if (!r.ok) return setErr("Could not open the file");
       const b = await r.blob();
       url = URL.createObjectURL(b);
@@ -133,10 +183,11 @@ function Case({ it, reviewer, secret, onDone }: { it: Item; reviewer: { name: st
   }, [open, it.rx.fileId, secret, src]);
   const decide = async (decision: "verified" | "rejected") => {
     if (busy) return;
-    if (!reviewer.name.trim()) return setErr("Enter your name at the top first");
     if (decision === "rejected" && !note.trim()) return setErr("Tell the customer why it was not accepted");
+    if (decision === "verified" && it.rx.kind !== "e" && (!presc.name.trim() || !presc.reg.trim() || !presc.date)) return setErr("Enter the prescribing doctor, their registration number and the date on the prescription");
+    if (decision === "verified" && it.reused.length && !reuseNote.trim()) return setErr("This file was used on another account. Write why approving it again is right, or reject it.");
     setBusy(true); setErr("");
-    const r = await fetch("/api/review/rx", { method: "POST", headers: { "Content-Type": "application/json", "x-review-secret": secret }, body: JSON.stringify({ phone: it.phone, rxId: it.rx.id, decision, by: reviewer.name.trim(), reg: reviewer.reg.trim(), note: note.trim(), meds }) });
+    const r = await fetch("/api/review/rx", { method: "POST", headers: { "Content-Type": "application/json", ...rk(secret) }, body: JSON.stringify({ phone: it.phone, rxId: it.rx.id, decision, note: note.trim(), meds, prescriber: { name: presc.name.trim(), reg: presc.reg.trim() }, rxDate: presc.date, reuseNote: reuseNote.trim() }) });
     const d = (await r.json().catch(() => ({}))) as { error?: string };
     setBusy(false);
     if (!r.ok) return setErr(d.error ?? "Could not save");
@@ -163,7 +214,7 @@ function Case({ it, reviewer, secret, onDone }: { it: Item; reviewer: { name: st
       <div className="flex flex-col gap-1.5">
         <p className="t-caption text-ink-2">Medicines this prescription covers</p>
         <div className="flex flex-wrap gap-1.5">
-          {meds.map((id) => <span key={id} className="t-caption flex items-center gap-1 rounded-full bg-mint-100 py-1 pl-3 pr-1.5 text-green-700">{product(id)?.name ?? id}<button type="button" aria-label={`Remove ${product(id)?.name ?? id}`} onClick={() => setMeds(meds.filter((m) => m !== id))} className="flex size-5 items-center justify-center rounded-full bg-white/70"><Icon name="x" size={10} /></button></span>)}
+          {meds.map((id) => <span key={id} className="t-caption flex items-center gap-1 rounded-full bg-mint-100 py-1 pl-3 pr-1.5 text-green-700">{product(id)?.name ?? id}{product(id)?.sched === "H1" && <b className="rounded bg-red-bg px-1 text-red">{SCHED_TAG.H1}</b>}<button type="button" aria-label={`Remove ${product(id)?.name ?? id}`} onClick={() => setMeds(meds.filter((m) => m !== id))} className="flex size-5 items-center justify-center rounded-full bg-white/70"><Icon name="x" size={10} /></button></span>)}
           {meds.length === 0 && <span className="t-caption text-muted">None listed yet</span>}
         </div>
         <div className="relative">
@@ -171,12 +222,31 @@ function Case({ it, reviewer, secret, onDone }: { it: Item; reviewer: { name: st
           {hits.length > 0 && <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-xl border border-line bg-surface shadow-sh2">{hits.map((p) => <li key={p.id}><button type="button" className="w-full px-3 py-2 text-left hover:bg-mint-50" onClick={() => { setMeds([...meds, p.id]); setQ(""); }}>{p.name} <span className="t-caption text-muted">{p.sub}</span></button></li>)}</ul>}
         </div>
       </div>
+      {it.reused.length > 0 && (
+        <div className="t-caption flex flex-col gap-1.5 rounded-xl bg-red-bg p-3 text-red">
+          <p className="font-bold">This exact file was already approved on another account</p>
+          {it.reused.map((x, i) => <p key={i}>{x.phone} · {new Date(x.at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })} · by {x.by}</p>)}
+          <input placeholder="Why it is right to approve it again (e.g. same family, confirmed by phone)" value={reuseNote} onChange={(e) => setReuseNote(e.target.value)} maxLength={200} className="h-10 rounded-xl border border-red/30 bg-white px-3 text-ink outline-none" />
+        </div>
+      )}
+      {it.rx.kind !== "e" && (
+        <div className="flex flex-col gap-1.5">
+          <p className="t-caption text-ink-2">From the prescription (needed to verify; goes into the Schedule H1 register). Valid for {validDays} days from its date.</p>
+          <div className="flex flex-wrap gap-2">
+            <input placeholder="Prescribing doctor" value={presc.name} onChange={(e) => setPresc({ ...presc, name: e.target.value })} maxLength={80} className="h-10 min-w-0 flex-1 rounded-xl border border-line-2 bg-mint-50 px-3 outline-none focus:border-green" />
+            <input placeholder="Doctor's reg. no." value={presc.reg} onChange={(e) => setPresc({ ...presc, reg: e.target.value })} maxLength={40} className="h-10 w-36 rounded-xl border border-line-2 bg-mint-50 px-3 outline-none focus:border-green" />
+            <input type="date" aria-label="Date on the prescription" value={presc.date} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setPresc({ ...presc, date: e.target.value })} className="h-10 w-40 rounded-xl border border-line-2 bg-mint-50 px-3 outline-none focus:border-green" />
+          </div>
+        </div>
+      )}
       <textarea placeholder="Note to the customer (required when not accepting)" value={note} onChange={(e) => setNote(e.target.value)} rows={2} className="rounded-xl border border-line-2 bg-mint-50 px-3 py-2 outline-none focus:border-green" />
       {err && <p className="t-caption font-bold text-red" role="alert">{err}</p>}
-      <div className="flex gap-2">
-        <Btn block variant="secondary" disabled={busy} onClick={() => decide("rejected")}>Not accepted</Btn>
-        <Btn block disabled={busy || meds.length === 0} onClick={() => decide("verified")}>Verify</Btn>
-      </div>
+      {canDecide ? (
+        <div className="flex gap-2">
+          <Btn block variant="secondary" disabled={busy} onClick={() => decide("rejected")}>Not accepted</Btn>
+          <Btn block disabled={busy || meds.length === 0} onClick={() => decide("verified")}>Verify</Btn>
+        </div>
+      ) : <p className="t-caption rounded-xl bg-gold-50 p-3 text-gold-ink">Only a registered pharmacist or doctor can decide prescriptions. Ask one to sign in.</p>}
     </article>
   );
 }
@@ -228,7 +298,7 @@ function OrderCase({ lo, secret, onDone }: { lo: LiveOrder; secret: string; onDo
   const blocked = (o.stage === 0 && !!o.rxPending) || hold;
   const post = async (body: Record<string, unknown>) => {
     setBusy(true); setErr("");
-    const r = await fetch("/api/review/orders", { method: "POST", headers: { "Content-Type": "application/json", "x-review-secret": secret }, body: JSON.stringify({ phone: lo.phone, orderId: o.id, ...body }) });
+    const r = await fetch("/api/review/orders", { method: "POST", headers: { "Content-Type": "application/json", ...rk(secret) }, body: JSON.stringify({ phone: lo.phone, orderId: o.id, ...body }) });
     const d = (await r.json().catch(() => ({}))) as { error?: string };
     setBusy(false);
     if (!r.ok) return setErr(d.error ?? "Could not save");
@@ -238,7 +308,7 @@ function OrderCase({ lo, secret, onDone }: { lo: LiveOrder; secret: string; onDo
     if (busy) return;
     if (o.stage === 1 && (!rider.name.trim() || !/^[6-9]\d{9}$/.test(rider.phone))) return setErr("Enter the rider’s name and 10-digit mobile number");
     setBusy(true); setErr("");
-    const r = await fetch("/api/review/orders", { method: "POST", headers: { "Content-Type": "application/json", "x-review-secret": secret }, body: JSON.stringify({ phone: lo.phone, orderId: o.id, stage: o.stage + 1, rider: o.stage === 1 ? rider : undefined }) });
+    const r = await fetch("/api/review/orders", { method: "POST", headers: { "Content-Type": "application/json", ...rk(secret) }, body: JSON.stringify({ phone: lo.phone, orderId: o.id, stage: o.stage + 1, rider: o.stage === 1 ? rider : undefined }) });
     const d = (await r.json().catch(() => ({}))) as { error?: string };
     setBusy(false);
     if (!r.ok) return setErr(d.error ?? "Could not save");
@@ -327,7 +397,7 @@ function RequestCase({ rq, secret, onDone }: { rq: OpenRequest; secret: string; 
   useEffect(() => {
     if (!open || !rq.rxFileId || src) return;
     let url = "";
-    fetch(`/api/rx/file/${rq.rxFileId}`, { headers: { "x-review-secret": secret } }).then(async (x) => {
+    fetch(`/api/rx/file/${rq.rxFileId}`, { headers: rk(secret) }).then(async (x) => {
       if (!x.ok) return setErr("Could not open the file");
       const b = await x.blob();
       url = URL.createObjectURL(b);
@@ -349,7 +419,7 @@ function RequestCase({ rq, secret, onDone }: { rq: OpenRequest; secret: string; 
       body.reason = reason.trim();
     }
     setBusy(true); setErr("");
-    const x = await fetch("/api/review/requests", { method: "POST", headers: { "Content-Type": "application/json", "x-review-secret": secret }, body: JSON.stringify(body) }).catch(() => null);
+    const x = await fetch("/api/review/requests", { method: "POST", headers: { "Content-Type": "application/json", ...rk(secret) }, body: JSON.stringify(body) }).catch(() => null);
     const d = (await x?.json().catch(() => ({}))) as { error?: string } | undefined;
     setBusy(false);
     if (!x || !x.ok) return setErr(d?.error ?? "Could not save");
@@ -437,7 +507,7 @@ function ReturnCase({ d, secret, onDone }: { d: DoneOrder; secret: string; onDon
   const [err, setErr] = useState("");
   const post = async (body: Record<string, unknown>) => {
     setBusy(true); setErr("");
-    const res = await fetch("/api/review/returns", { method: "POST", headers: { "content-type": "application/json", "x-review-secret": secret }, body: JSON.stringify({ phone: d.phone, orderId: o.id, ...body }) }).catch(() => null);
+    const res = await fetch("/api/review/returns", { method: "POST", headers: { "content-type": "application/json", ...rk(secret) }, body: JSON.stringify({ phone: d.phone, orderId: o.id, ...body }) }).catch(() => null);
     setBusy(false);
     if (!res || !res.ok) { setErr(res ? (((await res.json().catch(() => ({}))) as { error?: string }).error ?? "Failed") : "No connection"); return; }
     onDone();

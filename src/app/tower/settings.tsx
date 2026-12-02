@@ -84,6 +84,22 @@ export function SettingsView({ onDone }: { onDone: (msg: string) => void }) {
       </section>
 
       <section className="rounded-2xl border border-line bg-surface p-4">
+        <h3 className="t-title mb-2">Compliance and riders</h3>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="flex flex-col gap-1 text-sm"><span className="text-ink-2">Days to answer a customer privacy request (law: at most 90)</span>
+            <input disabled={ro} className={field} inputMode="numeric" value={s.compliance.grievanceDays} onChange={(e) => set({ compliance: { ...s.compliance, grievanceDays: n(e.target.value) } })} /></label>
+          <label className="flex flex-col gap-1 text-sm"><span className="text-ink-2">Days to answer a rider concern</span>
+            <input disabled={ro} className={field} inputMode="numeric" value={s.compliance.concernDays} onChange={(e) => set({ compliance: { ...s.compliance, concernDays: n(e.target.value) } })} /></label>
+          <label className="flex flex-col gap-1 text-sm"><span className="text-ink-2">Flag accounts unused for (years)</span>
+            <input disabled={ro} className={field} inputMode="numeric" value={s.compliance.inactiveYears} onChange={(e) => set({ compliance: { ...s.compliance, inactiveYears: n(e.target.value) } })} /></label>
+          <label className="flex flex-col gap-1 text-sm"><span className="text-ink-2">Rider pay per delivered trip (₹), until real payouts exist</span>
+            <input disabled={ro} className={field} inputMode="numeric" value={s.riderPay.perTrip} onChange={(e) => set({ riderPay: { ...s.riderPay, perTrip: n(e.target.value) } })} /></label>
+          <label className="flex flex-col gap-1 text-sm"><span className="text-ink-2">Karnataka welfare fee (% of rider payout; confirm the notified rate)</span>
+            <input disabled={ro} className={field} inputMode="decimal" value={s.riderPay.welfareFeePct} onChange={(e) => set({ riderPay: { ...s.riderPay, welfareFeePct: Number(e.target.value.replace(/[^0-9.]/g, "")) || 0 } })} /></label>
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-line bg-surface p-4">
         <div className="mb-2 flex items-center gap-2"><h3 className="t-title flex-1">Cities and zones</h3>{!ro && <Button small tone="secondary" onClick={() => set({ cities: [...s.cities, { id: "", name: "New city", zones: [] }] })}>Add city</Button>}</div>
         <p className="t-caption mb-3 text-muted">Each pharmacy belongs to one zone. Desk agents see only the zones they work; leads and managers see their whole city.</p>
         <div className="space-y-4">

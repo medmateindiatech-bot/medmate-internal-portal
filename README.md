@@ -41,13 +41,24 @@ The staff screen that watches every live order and lists only the ones that need
 - **Sign in:** "Sign in with Google" once `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` are set (two-step login is enforced by your Google Workspace policy), or a staff ID and PIN. Accounts and roles come from `TOWER_STAFF`. Locally, four demo accounts show on the sign-in screen: `asha/1111` desk agent (South zone only), `vikram/2222` shift lead, `meera/3333` city manager, `sana/4444` support (view only). A deployment without `TOWER_STAFF` refuses every sign-in.
 - **Sessions:** end 12 hours after sign-in, or after 30 minutes without clicks or typing.
 - **Screens:** Problems queue, Live board, Map, Pharmacies, Riders, Returns, Reports, Shift handover, Activity log, Settings, an order panel with the actions each role may take, and a printable fallback sheet (`/tower/print`).
-- **Problem rules:** `src/server/tower/rules.ts`, E1–E16 from the spec, including cold-chain, wrong delivery codes, rider SOS, customer unreachable, pharmacy paused and rider cash over the limit. Every timer is in Settings.
+- **Problem rules:** `src/server/tower/rules.ts`, E1–E17 from the spec (E17: a cold-chain reading outside 2–8 °C), including cold-chain, wrong delivery codes, rider SOS, customer unreachable, pharmacy paused and rider cash over the limit. Every timer is in Settings.
 - **Actions:** `src/server/tower/service.ts`. Role-checked on the server, limited to the person's city and zones, written to the activity log. A second person approves hand-marked deliveries, credits above the asker's limit and refunds above ₹1,000 (all in Settings).
 - **Settings** (city managers): timers, credit limits, approval amounts, rider cash limit, cities and zones, who works which zones, and which pharmacies use the pharmacy dashboard.
 - **Customer messages:** cancellations, delays, credits and returns put a plain-words message on the order (`mmMsg`), shown on the track page and in Notifications (`src/server/tower/messages.ts`). Internal reasons are never shown.
 - **Masked calls:** "Call customer / pharmacy / rider" connects through Exotel (`EXOTEL_*`); MedMate's number rings the staff member's own phone (from `TOWER_STAFF`) first. Without Exotel settings it runs in test mode and dials nothing. Pharmacy numbers: `PHARMACY_PHONES`.
 - **Instant updates:** `/api/stream` tells staff screens about any change within about a second; screens also refresh every 15 s as a safety net.
 - **Reports:** shift and weekly numbers, problems by type, staff actions, and an orders CSV.
+
+- **Compliance tab** (shift leads, city managers, support; not desk agents): H1 register with CSV, batch recall (which customers got a batch; full phone numbers for managers only, logged), cold-chain readings, customer privacy requests, data breach log with the 72-hour steps, rider concerns, and the rider welfare-fee report. Due dates come from Settings → Compliance and riders.
+
+## Medicine rules (Tier 1 compliance)
+
+- **Schedules:** `src/lib/schedule.ts` works out each product's schedule from its composition: H1 (2013 list) and Schedule X/narcotics (hidden from ordering). Per-product overrides and quantity limits are in `src/lib/compliance.json`. **The Head of Pharmacy must confirm these lists and limits.**
+- **Prescription check** (`/review`): signed in per person (`REVIEW_STAFF`). The pharmacist enters the prescriber's name, registration number and the prescription date; older than `rxValidDays` is refused; a prescription file already used on another account needs a note.
+- **Packing:** every line needs a batch and expiry (a GS1 barcode scan fills both); packs expiring within `minShelfDays` are refused; cold-chain parcels need a 2–8 °C box reading.
+- **H1 register:** written automatically when an H1 medicine is packed (`src/server/register.ts`), kept apart from the customer's account so account deletion does not remove it.
+- **Cold chain:** readings at packing, from box loggers (`/api/coldchain`) and at delivery. Any reading outside 2–8 °C raises E17 and holds the hand-over until the tower records the pharmacist's decision (hand over, or take it back).
+- **Privacy (DPDP):** customers raise requests and complaints from Account → Privacy; consent changes are logged; the tower tracks due dates, breaches and accounts inactive for `inactiveYears`.
 
 ## Pharmacy dashboard (`/store`)
 
@@ -60,12 +71,13 @@ For partner pharmacies, on a tablet at the counter. Turned on store by store in 
 
 ## Rider app (`/rider`)
 
-Riders go on duty to get trips; pickup needs the pharmacy's code once it uses the dashboard; three wrong delivery codes lock the hand-over until the tower unlocks it; cold-chain parcels show their time left; SOS reaches the tower at once; "customer not answering" starts a wait, then the tower approves taking the sealed parcel back; cash orders stop once a rider holds more than the cash limit until a lead records the deposit. Cold-chain products are listed in `src/lib/compliance.json` (`coldChain`).
+Riders sign in with their own ID and PIN (`RIDER_STAFF`; locally `rider-imran/9999` and `rider-deepa/9999`). They can raise concerns (pay, blocks, safety, harassment) that the tower must answer within the set days, and "How the app decides" explains every automatic rule, as the Karnataka platform gig workers law asks. Riders go on duty to get trips; pickup needs the pharmacy's code once it uses the dashboard; three wrong delivery codes lock the hand-over until the tower unlocks it; cold-chain parcels show their time left; SOS reaches the tower at once; "customer not answering" starts a wait, then the tower approves taking the sealed parcel back; cash orders stop once a rider holds more than the cash limit until a lead records the deposit. Cold-chain products are listed in `src/lib/compliance.json` (`coldChain`).
 
 ## Demo data and tests
 
 - `node scripts/seed-tower-demo.mjs` (with `npm run dev` running) resets a demo customer (+91 9000000777) whose orders show every problem type, a pending prescription and a return. Local only.
-- `npm test` runs the rule and message tests.
+- `npm test` runs the rule, message, schedule, barcode and cold-chain tests.
+- Locally the Rx desk has `rx-pharmacist/7777` (can decide) and `rx-desk/8888` (view only). Demo order NM-TD0015 carries an H1 antibiotic: verify its prescription, accept and pack it at Sri Sai (`ss-pharmacist/5555`) and it appears in the H1 register.
 
 ## Deploy
 

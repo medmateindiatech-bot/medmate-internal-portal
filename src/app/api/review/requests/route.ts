@@ -6,7 +6,7 @@ import { requireReviewer } from "@/server/review";
 /** "Request a medicine" asks waiting on the team or the customer. */
 export const GET = handle(async (req) => {
   await rateLimit("review-ip", clientIp(req), 240, 10 * 60_000);
-  requireReviewer(req);
+  await requireReviewer(req);
   return json({ items: await openRequests() });
 });
 
@@ -16,7 +16,7 @@ const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice
 /** `{ phone, id, action, price?, deliverBy?, pharmacy?, note?, reason? }` answers one request. */
 export const POST = handle(async (req) => {
   await rateLimit("review-ip", clientIp(req), 240, 10 * 60_000);
-  requireReviewer(req);
+  await requireReviewer(req);
   let b: Record<string, unknown>;
   try { b = (await req.json()) as Record<string, unknown>; } catch { throw new HttpError(400, "Invalid JSON"); }
   if (!b || typeof b !== "object" || Array.isArray(b)) throw new HttpError(400, "Body must be an object");

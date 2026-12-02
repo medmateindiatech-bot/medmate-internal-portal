@@ -5,6 +5,7 @@ import { Wordmark } from "@/components/ui";
 import type { storeView } from "@/server/store/service";
 import { Button, Chip, field } from "../tower/kit";
 import { useLiveUpdates } from "../tower/live";
+import { parseExpiry, parseGs1 } from "@/lib/schedule";
 
 /**
  * MedMate pharmacy dashboard (spec item 6). A partner pharmacy accepts or declines each order before its timer runs
@@ -144,12 +145,20 @@ function Dashboard({ onOut }: { onOut: () => void }) {
 function Card({ o, now, me, run }: { o: O; now: number; me: View["me"]; run: (b: Record<string, unknown>, ok: string) => Promise<unknown> }) {
   const [why, setWhy] = useState("");
   const [short, setShort] = useState(false);
-  const [picked, setPicked] = useState<Record<string, boolean>>({});
+  const [bt, setBt] = useState<Record<string, { batch: string; exp: string; gtin?: string }>>({});
+  const [cold, setCold] = useState({ temp: "", box: "" });
   const [checked, setChecked] = useState(false);
   const [rx, setRx] = useState<{ kind: string; url?: string; status?: string; doctor?: string; reg?: string; meds?: string[] } | null>(null);
   const base = { ref: o.ref, orderId: o.id };
   const left = o.offer?.until ? Math.max(0, Math.ceil((o.offer.until - now) / 1000)) : null;
-  const allPicked = o.lines.every((l) => picked[l.id]);
+  const allPicked = o.lines.every((l) => bt[l.id]?.batch && parseExpiry(bt[l.id]?.exp ?? ""));
+  const coldOk = !o.coldChain || (cold.temp !== "" && Number(cold.temp) >= 2 && Number(cold.temp) <= 8);
+  /** A scanner types the pack's GS1 code into the batch box: split it into batch and expiry. */
+  const setBatch = (id: string, v: string) => {
+    const g = /[()\x1d]|^01\d{14}/.test(v) ? parseGs1(v) : null;
+    const cur = bt[id] ?? { batch: "", exp: "" };
+    setBt({ ...bt, [id]: g ? { batch: g.batch ?? cur.batch, exp: g.exp ? `${g.exp.slice(5)}/${g.exp.slice(2, 4)}` : cur.exp, gtin: g.gtin } : { ...cur, batch: v.toUpperCase().slice(0, 20) } });
+  };
   return (
     <article className={`rounded-xl border bg-surface p-3 shadow-sh1 ${o.lane === "new" ? "border-red" : "border-line"}`}>
       <div className="flex flex-wrap items-center gap-1.5">
@@ -163,10 +172,16 @@ function Card({ o, now, me, run }: { o: O; now: number; me: View["me"]; run: (b:
       <p className="t-caption mt-0.5 text-muted">{o.customer ? `${o.customer} · ` : ""}{o.area} · placed {clock(o.at)}{o.others.length ? ` · with ${o.others.map((x) => `${x.name}${x.accepted ? " ✓" : ""}`).join(", ")}` : ""}</p>
       <ul className="mt-2 divide-y divide-line rounded-lg border border-line">
         {o.lines.map((l) => (
-          <li key={l.id} className="flex items-center gap-2 px-2.5 py-1.5 text-sm">
-            {o.lane === "packing" && <input type="checkbox" aria-label={`Picked ${l.name}`} checked={!!picked[l.id]} onChange={(e) => setPicked({ ...picked, [l.id]: e.target.checked })} />}
-            <span className="min-w-0 flex-1"><span className="font-semibold">{l.qty} ×</span> {l.name}{l.pack ? <span className="t-caption text-muted"> · {l.pack}</span> : null}{l.rx && <span className="ml-1"><Chip tone="red">Rx</Chip></span>}</span>
+          <li key={l.id} className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 text-sm">
+            <span className="min-w-0 flex-1"><span className="font-semibold">{l.qty} ×</span> {l.name}{l.pack ? <span className="t-caption text-muted"> · {l.pack}</span> : null}{l.rx && <span className="ml-1"><Chip tone="red">{l.sched === "H1" ? "Schedule H1" : "Rx"}</Chip></span>}</span>
             {short && <Button small tone="danger" onClick={() => { setShort(false); void run({ ...base, action: "short", itemId: l.id }, "Customer asked: get it elsewhere or remove it"); }}>Short</Button>}
+            {o.lane === "packing" && (
+              <span className="flex w-full gap-1.5 sm:w-auto">
+                <input className={`${field} h-8 min-w-0 flex-1 sm:w-36`} placeholder="Scan pack or type batch" aria-label={`Batch of ${l.name}`} value={bt[l.id]?.batch ?? ""} onChange={(e) => setBatch(l.id, e.target.value)} />
+                <input className={`${field} h-8 w-20 ${bt[l.id]?.exp && !parseExpiry(bt[l.id].exp) ? "border-red" : ""}`} placeholder="MM/YY" aria-label={`Expiry of ${l.name}`} value={bt[l.id]?.exp ?? ""} onChange={(e) => setBt({ ...bt, [l.id]: { ...(bt[l.id] ?? { batch: "" }), exp: e.target.value.slice(0, 7) } })} />
+              </span>
+            )}
+            {l.id in (o.batches ? Object.fromEntries(o.batches.map((x) => [x.id, 1])) : {}) && o.lane !== "packing" && <span className="t-caption w-full text-muted">Batch {o.batches!.find((x) => x.id === l.id)!.batch} · exp {o.batches!.find((x) => x.id === l.id)!.exp}</span>}
           </li>
         ))}
       </ul>
@@ -199,9 +214,17 @@ function Card({ o, now, me, run }: { o: O; now: number; me: View["me"]; run: (b:
           {o.rx && (me.role === "pharmacist"
             ? <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} /> I am the registered pharmacist and checked the prescription against these items.</label>
             : <p className="t-caption rounded-lg bg-red-bg px-2 py-1.5 text-red">Prescription items: the registered pharmacist must sign off before sealing.</p>)}
-          {o.coldChain && <p className="t-caption rounded-lg bg-mint-50 px-2 py-1.5">Cold-chain: pack last, in the insulated pouch with a frozen gel pack. The rider must deliver within the cold-chain limit from your fridge.</p>}
-          <Button disabled={!allPicked || (o.rx && (me.role !== "pharmacist" || !checked))} onClick={() => run({ ...base, action: "packed", rxChecked: o.rx ? checked : undefined }, "Packed. Show the pickup code to the rider.")}>Packed and sealed</Button>
-          {!allPicked && <p className="t-caption text-muted">Tick each item as you pick it.</p>}
+          {o.coldChain && (
+            <div className="t-caption flex flex-col gap-1.5 rounded-lg bg-mint-50 px-2 py-1.5">
+              <p>Cold-chain: pack last, in the insulated box with a frozen gel pack. Read the box thermometer just before sealing; it must show 2–8 °C.</p>
+              <span className="flex gap-1.5">
+                <input className={`${field} h-8 w-24 ${cold.temp !== "" && !coldOk ? "border-red" : ""}`} inputMode="decimal" placeholder="°C" aria-label="Cold box temperature at packing" value={cold.temp} onChange={(e) => setCold({ ...cold, temp: e.target.value.replace(/[^0-9.-]/g, "").slice(0, 5) })} />
+                <input className={`${field} h-8 min-w-0 flex-1`} placeholder="Box or logger number (optional)" aria-label="Cold box or logger number" value={cold.box} onChange={(e) => setCold({ ...cold, box: e.target.value.slice(0, 30) })} />
+              </span>
+            </div>
+          )}
+          <Button disabled={!allPicked || !coldOk || (o.rx && (me.role !== "pharmacist" || !checked))} onClick={() => run({ ...base, action: "packed", rxChecked: o.rx ? checked : undefined, batches: o.lines.map((l) => ({ id: l.id, ...bt[l.id] })), cold: o.coldChain ? cold : undefined }, "Packed. Show the pickup code to the rider.")}>Packed and sealed</Button>
+          {!allPicked && <p className="t-caption text-muted">Scan each pack (or type its batch and expiry) as you pick it. Packs expiring within {o.minShelfDays} days are refused.</p>}
         </div>
       )}
       {o.lane === "ready" && (

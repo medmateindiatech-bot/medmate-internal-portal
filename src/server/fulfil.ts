@@ -3,6 +3,7 @@ import { dbGet, dbKeys, dbSet, keyOf } from "./db";
 import { HttpError } from "./http";
 import { loadUser, loadUserByKey, orderRows, saveUser, updateUser, type UserDoc } from "./user";
 import { needsCold, product } from "@/lib/data";
+import { coldBreaches } from "./tower/rules";
 
 /**
  * Fulfilment after the pharmacy: the rider app (trips, pickup, live location, delivery code, cash), returns and
@@ -23,7 +24,7 @@ type Ord = Record<string, unknown> & {
   id: string; at: number; stage?: number; stageAt?: number[]; status?: string; parcels?: unknown[]; rider?: Rider; code?: string;
   pay?: string; total?: number; lines?: Line[]; dest?: string; phId?: string; via?: string; delayed?: boolean; ret?: OrderReturn; rating?: unknown; cash?: { amount: number; at: number; by: Rider };
   walletUsed?: number; coldChain?: boolean; offers?: Record<string, { answer?: string }>; packed?: Record<string, unknown>; pickupCode?: string;
-  otpFails?: number; otpLocked?: boolean; unreachable?: { at: number; calls?: number }; returning?: { at: number; by: string }; sos?: { at: number; by: string; lat?: number; lng?: number; cleared?: boolean };
+  otpFails?: number; otpLocked?: boolean; unreachable?: { at: number; calls?: number }; returning?: { at: number; by: string; reason?: string }; coldCleared?: { at: number; by: string; why: string; decision: "deliver" | "return" }; cold?: { at: number; temp: number; where: string; by?: string }[]; sos?: { at: number; by: string; lat?: number; lng?: number; cleared?: boolean };
   cancelledAt?: number; cancelledBy?: string; cancelReason?: string;
 };
 
@@ -31,8 +32,15 @@ type Ord = Record<string, unknown> & {
 export const RETURN_DAYS = 2;
 
 // ------------------------------------------------------------------ riders
-/** Riders sign in with RIDER_SECRET (locally a fixed value works) plus their own name and phone. */
-export function requireRider(req: Request): Rider {
+/**
+ * The signed-in rider: their own account (RIDER_STAFF, riderauth.ts), or, where still allowed, the old shared key
+ * (RIDER_SECRET in `x-rider-key`, locally a fixed value works) with a typed name and phone.
+ */
+export async function requireRider(req: Request): Promise<Rider> {
+  const { currentRider, riderKeyAllowed } = await import("./riderauth");
+  const acct = await currentRider();
+  if (acct) return { name: acct.name, phone: acct.phone };
+  if (!riderKeyAllowed() || !req.headers.get("x-rider-key")) throw new HttpError(401, "Sign in with your rider ID and PIN");
   const want = process.env.RIDER_SECRET || (process.env.NETLIFY || process.env.NODE_ENV === "production" ? "" : "medmate-rider-dev");
   const got = req.headers.get("x-rider-key") ?? "";
   if (!want || want.length < 8) throw new HttpError(503, "Rider sign-in is not set up on this deployment (RIDER_SECRET)");
@@ -90,7 +98,7 @@ export async function riderTrips(r: Rider) {
       cold, pickedAt: o.stageAt?.[2] ?? null, rx: o.lines?.some((l) => product(l.id)?.rx) ?? false,
       // With the pharmacy dashboard, the parcel is ready only once the pharmacy has packed and sealed it.
       ready: !o.offers || [o.phId ?? "", ...(o.via ? o.via.split(",") : [])].every((ph) => !!o.packed?.[ph]),
-      needsPickupCode: !!o.pickupCode && !!o.offers, otpFails: o.otpFails ?? 0, otpLocked: !!o.otpLocked,
+      needsPickupCode: !!o.pickupCode && !!o.offers, otpFails: o.otpFails ?? 0, otpLocked: !!o.otpLocked, coldHeld: coldBreaches(o).length > 0,
       unreachable: o.unreachable ?? null, returning: o.returning ?? null, sos: o.sos && !o.sos.cleared ? o.sos : null,
     };
     const st = o.stage ?? 0;
@@ -118,7 +126,7 @@ async function riderSelf(r: Rider, d: { action: RiderAction; on?: boolean; lat?:
   return doc;
 }
 
-export async function riderAct(r: Rider, d: { ref: string; orderId: string; action: RiderAction; code?: string; lat?: number; lng?: number; reason?: string; cash?: boolean; on?: boolean }) {
+export async function riderAct(r: Rider, d: { ref: string; orderId: string; action: RiderAction; code?: string; lat?: number; lng?: number; reason?: string; cash?: boolean; on?: boolean; temp?: number }) {
   if (d.action === "duty") { await riderSelf(r, d); return; }
   if (d.action === "sos") {
     await riderSelf(r, d);
@@ -166,6 +174,7 @@ export async function riderAct(r: Rider, d: { ref: string; orderId: string; acti
     if (st !== 2 || !mine(o, r)) throw new HttpError(409, "Pick the order up first");
     if (o.returning) throw new HttpError(409, "MedMate asked you to take this back to the pharmacy");
     if (o.otpLocked) throw new HttpError(423, "Delivery code locked after too many wrong tries. Call MedMate before handing over.");
+    if (coldBreaches(o).length) throw new HttpError(423, "The cold box read outside 2–8°C. Keep the parcel sealed and don't hand over until MedMate tells you what to do.");
     if (o.code && (d.code ?? "").trim() !== o.code) {
       // Count wrong codes; after too many, lock the hand-over until MedMate checks who is at the door (spec E12).
       const { getSettings } = await import("./tower/settings");
@@ -174,10 +183,17 @@ export async function riderAct(r: Rider, d: { ref: string; orderId: string; acti
       next = { ...o, otpFails: fails, otpLocked: fails >= max || undefined };
       const msg = fails >= max ? "Wrong code again. Hand-over is locked: call MedMate now." : `That delivery code is not right (${max - fails} ${max - fails === 1 ? "try" : "tries"} left). Ask the customer to read it from their app.`;
       after = () => { throw new HttpError(400, msg); };
+    } else if (needsCold(o) && !Number.isFinite(d.temp)) {
+      throw new HttpError(400, "Read the cold box thermometer and enter the temperature before handing over");
+    } else if (needsCold(o) && (d.temp! < 2 || d.temp! > 8)) {
+      // Outside 2–8 °C: record it (the tower sees E17 at once) and stop the hand-over.
+      next = { ...o, cold: [...(o.cold ?? []), { at: now, temp: Math.round(d.temp! * 10) / 10, by: r.name, where: "delivery" }] };
+      after = () => { throw new HttpError(409, `The box reads ${d.temp}°C, outside 2–8°C. Don't hand it over: call MedMate now.`); };
     } else {
       if (o.pay === "cod" && !d.cash) throw new HttpError(400, "Confirm the cash you collected");
       const stageAt = [...(o.stageAt ?? [o.at])]; stageAt[3] = now;
-      next = { ...o, stage: 3, stageAt, delayed: undefined, unreachable: undefined, cash: o.pay === "cod" ? { amount: Number(o.total) || 0, at: now, by: r } : undefined };
+      const cold = needsCold(o) ? { cold: [...(o.cold ?? []), { at: now, temp: Math.round(d.temp! * 10) / 10, by: r.name, where: "delivery" }] } : {};
+      next = { ...o, ...cold, stage: 3, stageAt, delayed: undefined, unreachable: undefined, cash: o.pay === "cod" ? { amount: Number(o.total) || 0, at: now, by: r } : undefined };
     }
   } else if (d.action === "unreachable") {
     if (st !== 2 || !mine(o, r)) throw new HttpError(409, "Only while delivering");
@@ -189,7 +205,7 @@ export async function riderAct(r: Rider, d: { ref: string; orderId: string; acti
     if (st !== 2 || !mine(o, r) || !o.returning) throw new HttpError(409, "Nothing to take back");
     // Back at the pharmacy: the order ends, the customer isn't charged, and MedMate Money they used goes back.
     u.data.wallet = Math.max(0, (typeof u.data.wallet === "number" ? u.data.wallet : 0) + (o.walletUsed ?? 0) - 15);
-    next = { ...o, status: "cancelled", cancelledAt: now, cancelledBy: "medmate", cancelReason: "Customer not reachable", returning: { ...o.returning, back: now } as Ord["returning"] };
+    next = { ...o, status: "cancelled", cancelledAt: now, cancelledBy: "medmate", cancelReason: o.returning.reason ?? "Customer not reachable", returning: { ...o.returning, back: now } as Ord["returning"] };
   } else if (d.action === "return") {
     if (!o.ret || !o.ret.pickup || o.ret.pickedAt) throw new HttpError(409, "No return to collect");
     next = { ...o, ret: { ...o.ret, pickedAt: now, pickedBy: r } };

@@ -76,5 +76,15 @@
     ]
   },
   "coldChain": [],
-  "coldChainNote": "Product ids that must stay cold (insulin, vaccines and similar). Riders get a 45-minute limit from the pharmacy fridge. Maintained by the Head of Pharmacy."
+  "coldChainNote": "Product ids that must stay cold (insulin, vaccines and similar). Riders get a 45-minute limit from the pharmacy fridge. Maintained by the Head of Pharmacy.",
+  "scheduleH1": [],
+  "scheduleX": [],
+  "scheduleNote": "Schedules are worked out from each product's composition (src/lib/schedule.ts). Add product ids here to force Schedule H1 or Schedule X (X is never sold online). To be confirmed by the Head of Pharmacy against current CDSCO lists.",
+  "limits": {
+    "h1PerItem": 2,
+    "rxPerItem": 5,
+    "rxValidDays": 180,
+    "minShelfDays": 30
+  },
+  "limitsNote": "Policy, to be confirmed by the Head of Pharmacy: most packs of one Schedule H1 medicine per order (h1PerItem) and of other prescription medicines (rxPerItem); days a prescription stays valid from the date written on it (rxValidDays); least shelf life left at packing (minShelfDays)."
 }

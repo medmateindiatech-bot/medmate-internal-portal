@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { api } from "./api";
-import { PHARMACIES, bill, pharmacy, product, viaList, type Pharmacy, type Speed } from "./data";
+import { LIMITS, PHARMACIES, bill, pharmacy, product, viaList, type Pharmacy, type Speed } from "./data";
 import { EMPTY_ASSISTANT, type Assistant } from "./assistant";
 import type { RxLine } from "./rx";
 import type { MedRequest } from "./requests";
@@ -229,7 +229,8 @@ type Toast = { msg: string; action?: { label: string; run: () => void }; tone?: 
 /** Most units of one item per order. Prescription medicines are capped lower. */
 export const MAX_QTY = 10;
 export const MAX_QTY_RX = 5;
-export const maxQty = (id: string) => (product(id)?.rx ? MAX_QTY_RX : MAX_QTY);
+/** Most packs of one item per order: Schedule H1 and other prescription caps come from compliance.json ("limits"). */
+export const maxQty = (id: string) => { const p = product(id); return p?.sched === "H1" ? LIMITS.h1PerItem : p?.rx ? Math.min(MAX_QTY_RX, LIMITS.rxPerItem) : MAX_QTY; };
 
 /** The parts of the state the server keeps for the account. Everything else stays on this device. */
 const SYNC = ["profile", "family", "meds", "medLog", "addresses", "orders", "requests", "rx", "consent", "wallet", "abha", "addressId", "assistant", "favs"] as const;
