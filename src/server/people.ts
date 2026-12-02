@@ -1,10 +1,10 @@
 import { pharmacy } from "@/lib/data";
-import { CASE_KINDS, listCases, listRefunds } from "./cases";
+import { CASE_KINDS, listCases, listRefunds, type Case, type Refund } from "./cases";
 import { concerns, CONCERN_KINDS } from "./compliance";
 import { dbGet, dbGetMany, dbKeys, dbList, dbSet, keyOf } from "./db";
 import { HttpError } from "./http";
 import { notify } from "./notify";
-import { km, payFor } from "./ops-math";
+import { km, localityOf, payFor } from "./ops-math";
 export { payFor };
 import { riderRecords } from "./partners";
 import { deadlineOf } from "./tower/rules";
@@ -184,16 +184,34 @@ const rxCount = (d: CustData) => {
   return ids.size;
 };
 const ageOf = (dob?: string) => (dob && /^\d{4}-\d{2}-\d{2}$/.test(dob) ? Math.floor((Date.now() - Date.parse(dob)) / (365.25 * 864e5)) : null);
-const summary = (phone: string, createdAt: number, d: CustData) => {
+type Extra = { cases: Case[]; refunds: Refund[]; chats: Map<string, string> };
+const addrArea = (line?: string) => { const parts = (line ?? "").split(",").map((x) => x.trim()).filter(Boolean); return parts.length > 2 ? parts[parts.length - 2] : parts[0] ?? ""; };
+const summary = (phone: string, createdAt: number, updatedAt: number, d: CustData, x: Extra) => {
   // Same counting as the profile: every order placed (cancelled included); spend is delivered orders only.
   const orders = d.orders ?? [];
+  const done = orders.filter((o) => o.stage === 3 && o.status !== "cancelled");
+  const spent = done.reduce((s, o) => s + (Number(o.total) || 0), 0);
+  const stars = done.map((o) => o.rating?.stars).filter((v): v is number => !!v);
+  const fav = (() => { const m = new Map<string, number>(); for (const o of done) if (o.phId) m.set(o.phId, (m.get(o.phId) ?? 0) + 1); const top = [...m.entries()].sort((p, q) => q[1] - p[1])[0]; return top ? pharmacy(top[0]).name : ""; })();
+  const cases = x.cases.filter((c) => c.phone === phone), refunds = x.refunds.filter((r) => r.phone === phone);
+  const line = d.addresses?.[0]?.line ?? "";
+  const area = addrArea(line);
   return {
-    key: keyOf(phone).slice(0, 12), name: d.profile?.name || "(no name)", phoneMasked: mask(phone), since: createdAt, orders: orders.length,
-    spent: orders.filter((o) => o.stage === 3 && o.status !== "cancelled").reduce((s, o) => s + (Number(o.total) || 0), 0), lastOrder: Math.max(0, ...(d.orders ?? []).map((o) => o.at)) || null, wallet: d.wallet ?? 0,
-    area: d.addresses?.[0]?.line?.split(",").slice(-2).join(",").trim() ?? "",
+    key: keyOf(phone).slice(0, 12), name: d.profile?.name || "(no name)", phoneMasked: mask(phone), last4: phone.slice(-4), since: createdAt, lastSeen: updatedAt,
+    orders: orders.length, delivered: done.length, cancelled: orders.filter((o) => o.status === "cancelled").length,
+    live: orders.filter((o) => o.status !== "cancelled" && (o.stage ?? 0) < 3 && !o.failNote).map((o) => o.id),
+    cod: orders.filter((o) => o.pay === "cod").length, spent, avgOrder: done.length ? Math.round(spent / done.length) : 0,
+    firstOrder: orders.length ? Math.min(...orders.map((o) => o.at)) : null, lastOrder: Math.max(0, ...orders.map((o) => o.at)) || null,
+    rating: stars.length ? Math.round((stars.reduce((p, q) => p + q, 0) / stars.length) * 10) / 10 : null, lowRatings: stars.filter((v) => v <= 2).length,
+    returns: orders.filter((o) => o.ret?.status).length, usualPharmacy: fav,
+    casesOpen: cases.filter((c) => c.status === "open").length, casesOverdue: cases.filter((c) => c.status === "open" && c.dueAt < Date.now()).length, cases: cases.length,
+    refunds: refunds.length, refunded: refunds.filter((r) => r.status === "paid").reduce((t, r) => t + r.amount, 0), refundsToPay: refunds.filter((r) => r.status === "to_pay").length,
+    wallet: d.wallet ?? 0, prescriptions: rxCount(d), family: Array.isArray(d.family) ? d.family.length : 0, addresses: d.addresses?.length ?? 0,
+    area: line.split(",").slice(-2).join(",").trim(), locality: area ? localityOf(area) : "", pin: d.addresses?.[0]?.pin || line.match(/\b\d{6}\b/)?.[0] || "",
+    chat: x.chats.get(phone) ?? null, named: !!d.profile?.name, email: !!d.profile?.email,
   };
 };
-/** Customers matching a search (name, mobile digits, order number), or the most recent ones. */
+/** Every customer with what the tower needs to sort and filter them; a search (name, mobile digits, order number) narrows it. */
 export async function customerList(q: string) {
   const term = q.trim().toLowerCase(), digits = term.replace(/\D/g, "");
   const all = await usersWhere("true");
@@ -204,8 +222,12 @@ export async function customerList(q: string) {
     if ((d.profile?.name ?? "").toLowerCase().includes(term)) return true;
     return (d.orders ?? []).some((o) => o.id.toLowerCase() === term || o.id.toLowerCase() === `nm-${term}`);
   });
-  const rows = hit.map((u) => summary(u.phone, u.createdAt, u.data as CustData)).sort((a, b) => (b.lastOrder ?? b.since) - (a.lastOrder ?? a.since));
-  return { total: all.length, items: rows.slice(0, 100) };
+  const x: Extra = {
+    cases: await listCases({}), refunds: await listRefunds({}),
+    chats: new Map((await dbGetMany<{ phone: string; status: string }>("chats", await dbList("chats", "t:"))).map((c) => [c.value.phone, c.value.status])),
+  };
+  const rows = hit.map((u) => summary(u.phone, u.createdAt, u.updatedAt, u.data as CustData, x)).sort((a, b) => (b.lastOrder ?? b.since) - (a.lastOrder ?? a.since));
+  return { total: all.length, items: rows.slice(0, 2000), more: Math.max(0, rows.length - 2000) };
 }
 async function phoneOfCustomer(key: string) {
   const u = (await usersWhere("true")).find((x) => keyOf(x.phone).startsWith(key) && key.length >= 8);

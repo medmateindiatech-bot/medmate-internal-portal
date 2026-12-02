@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Button, Chip, clock, field, inr } from "./kit";
-import { Box, date, Err, Table, when } from "./ops";
+import { ago, Button, Chip, clock, field, inr } from "./kit";
+import { Box, date, Err, iso, Table, when } from "./ops";
+import { countBy, DataTable, FilterBar, Search, Sel, Toggle, type Col } from "./grid";
 import { peopleAct, usePeople } from "./riderhub";
 
 /**
@@ -11,18 +12,99 @@ import { peopleAct, usePeople } from "./riderhub";
  */
 type Any = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+const DAY = 864e5;
+const NOFLAGS = { live: false, open: false, overdue: false, toPay: false, wallet: false, cod: false, low: false, returns: false, chat: false, rx: false, noName: false };
 export function Customers({ role, openKey }: { role: string; openKey?: string | null }) {
   const [q, setQ] = useState("");
   const [term, setTerm] = useState("");
   useEffect(() => { const t = setTimeout(() => setTerm(q), 300); return () => clearTimeout(t); }, [q]);
-  const { d, err } = usePeople(`view=customers&q=${encodeURIComponent(term)}`);
+  const { d, err } = usePeople(`view=customers&q=${encodeURIComponent(term)}`, 60000);
   const [open, setOpen] = useState<string | null>(openKey ?? null);
   useEffect(() => { if (openKey) setOpen(openKey); }, [openKey]);
+  const [joined, setJoined] = useState("");
+  const [last, setLast] = useState("");
+  const [count, setCount] = useState("");
+  const [area, setArea] = useState("");
+  const [pharm, setPharm] = useState("");
+  const [f, setF] = useState(NOFLAGS);
+  const now = Date.now();
+  const rows: Any[] = d?.items ?? [];
+  const test: Record<keyof typeof NOFLAGS, (c: Any) => boolean> = {
+    live: (c) => c.live.length > 0, open: (c) => c.casesOpen > 0, overdue: (c) => c.casesOverdue > 0, toPay: (c) => c.refundsToPay > 0, wallet: (c) => c.wallet > 0,
+    cod: (c) => c.cod > 0, low: (c) => c.lowRatings > 0, returns: (c) => c.returns > 0, chat: (c) => c.chat === "waiting", rx: (c) => c.prescriptions > 0, noName: (c) => !c.named,
+  };
+  const joinedOk = (c: Any) => !joined || (joined === "today" ? c.since >= new Date(new Date(now).toDateString()).getTime() : c.since >= now - Number(joined) * DAY);
+  const lastOk = (c: Any) => !last || (last === "never" ? !c.lastOrder : last.startsWith("in") ? !!c.lastOrder && c.lastOrder >= now - Number(last.slice(2)) * DAY : !!c.lastOrder && c.lastOrder < now - Number(last.slice(3)) * DAY);
+  const countOk = (c: Any) => !count || (count === "0" ? c.orders === 0 : count === "1" ? c.orders === 1 : c.orders >= Number(count));
+  const shown = rows.filter((c) => joinedOk(c) && lastOk(c) && countOk(c) && (!area || c.locality === area) && (!pharm || c.usualPharmacy === pharm) && (Object.keys(f) as (keyof typeof NOFLAGS)[]).every((k) => !f[k] || test[k](c)));
+  const n = (k: keyof typeof NOFLAGS) => rows.filter(test[k]).length;
+  const active = !!(joined || last || count || area || pharm) || Object.values(f).some(Boolean);
+  const buyers = shown.filter((c) => c.orders > 0);
+  const spent = shown.reduce((t, c) => t + c.spent, 0), delivered = shown.reduce((t, c) => t + c.delivered, 0);
+  const tiles: [string, string | number, boolean?][] = [
+    ["Customers shown", shown.length],
+    ["New in 7 days", shown.filter((c) => c.since >= now - 7 * DAY).length],
+    ["Ordered in 30 days", shown.filter((c) => c.lastOrder && c.lastOrder >= now - 30 * DAY).length],
+    ["Never ordered", shown.length - buyers.length],
+    ["Repeat customers", buyers.length ? `${Math.round((buyers.filter((c) => c.orders >= 2).length / buyers.length) * 100)}%` : "–"],
+    ["Orders in progress", shown.reduce((t, c) => t + c.live.length, 0)],
+    ["Open complaints", shown.reduce((t, c) => t + c.casesOpen, 0), shown.some((c) => c.casesOverdue > 0)],
+    ["Refunds to pay", shown.reduce((t, c) => t + c.refundsToPay, 0), shown.some((c) => c.refundsToPay > 0)],
+    ["MedMate Money held", inr(shown.reduce((t, c) => t + c.wallet, 0))],
+    ["Spent (delivered)", inr(spent)],
+    ["Average order", delivered ? inr(Math.round(spent / delivered)) : "–"],
+    ["Chats waiting", shown.filter((c) => c.chat === "waiting").length, shown.some((c) => c.chat === "waiting")],
+  ];
+  const dt = (t: number | null) => (t ? date(t) : "–");
+  const cols: Col<Any>[] = [
+    { key: "name", label: "Customer", sort: (c) => (c.named ? c.name : null), csv: (c) => c.name, render: (c) => <b className={c.named ? "" : "font-normal text-muted"}>{c.name}</b> },
+    { key: "mobile", label: "Mobile", sort: (c) => c.last4, csv: (c) => c.phoneMasked, render: (c) => <span className="whitespace-nowrap">{c.phoneMasked}</span> },
+    { key: "area", label: "Area", sort: (c) => c.locality || null, csv: (c) => c.area, render: (c) => c.area ? <span>{c.area}{c.pin && !c.area.includes(c.pin) ? ` ${c.pin}` : ""}{c.addresses > 1 && <span className="t-micro block text-muted">{c.addresses} addresses</span>}</span> : "–" },
+    { key: "since", label: "Joined", sort: (c) => c.since, csv: (c) => iso(c.since), render: (c) => dt(c.since) },
+    { key: "orders", label: "Orders", sort: (c) => c.orders, render: (c) => c.orders },
+    { key: "delivered", label: "Delivered", sort: (c) => c.delivered, render: (c) => c.delivered },
+    { key: "cancelled", label: "Cancelled", sort: (c) => c.cancelled, render: (c) => c.cancelled ? <span className="text-red">{c.cancelled}</span> : 0 },
+    { key: "live", label: "In progress", sort: (c) => c.live.length, csv: (c) => c.live.join(" "), render: (c) => c.live.length ? <span className="t-caption" title={c.live.map((id: string) => `#${id}`).join("\n")}>{c.live.slice(0, 3).map((id: string) => <span key={id} className="block whitespace-nowrap">#{id}</span>)}{c.live.length > 3 && <span className="block text-muted">and {c.live.length - 3} more</span>}</span> : "–" },
+    { key: "spent", label: "Spent", sort: (c) => c.spent, render: (c) => inr(c.spent) },
+    { key: "avg", label: "Avg order", sort: (c) => c.avgOrder || null, render: (c) => (c.avgOrder ? inr(c.avgOrder) : "–") },
+    { key: "cod", label: "Cash orders", sort: (c) => c.cod, render: (c) => c.cod },
+    { key: "first", label: "First order", sort: (c) => c.firstOrder, csv: (c) => (c.firstOrder ? iso(c.firstOrder) : ""), render: (c) => dt(c.firstOrder) },
+    { key: "last", label: "Last order", sort: (c) => c.lastOrder, csv: (c) => (c.lastOrder ? iso(c.lastOrder) : ""), render: (c) => c.lastOrder ? <span>{date(c.lastOrder)}<span className="t-micro block text-muted">{ago(now - c.lastOrder)} ago</span></span> : "–" },
+    { key: "seen", label: "Last active", sort: (c) => c.lastSeen, csv: (c) => iso(c.lastSeen), render: (c) => dt(c.lastSeen) },
+    { key: "rating", label: "Rating they gave", sort: (c) => c.rating, csv: (c) => c.rating ?? "", render: (c) => c.rating ? <span>{c.rating}★{c.lowRatings > 0 && <span className="t-micro block text-red">{c.lowRatings} low (1–2★)</span>}</span> : "–" },
+    { key: "returns", label: "Returns", sort: (c) => c.returns, render: (c) => c.returns || "–" },
+    { key: "cases", label: "Complaints", sort: (c) => c.casesOpen * 1000 + c.cases, csv: (c) => `${c.casesOpen} open of ${c.cases}`, render: (c) => c.cases ? <span>{c.casesOpen ? <Chip tone={c.casesOverdue ? "red" : "amber"}>{c.casesOpen} open{c.casesOverdue ? `, ${c.casesOverdue} overdue` : ""}</Chip> : null}<span className="t-micro block text-muted">{c.cases} in all</span></span> : "–" },
+    { key: "refunds", label: "Refunds", sort: (c) => c.refunded + c.refundsToPay * 1e6, csv: (c) => `${c.refunds} (paid ${c.refunded}, ${c.refundsToPay} to pay)`, render: (c) => c.refunds ? <span>{inr(c.refunded)} paid{c.refundsToPay > 0 && <span className="block"><Chip tone="amber">{c.refundsToPay} to pay</Chip></span>}</span> : "–" },
+    { key: "wallet", label: "MedMate Money", sort: (c) => c.wallet, render: (c) => (c.wallet ? <b>{inr(c.wallet)}</b> : inr(0)) },
+    { key: "rx", label: "Prescriptions", sort: (c) => c.prescriptions, render: (c) => c.prescriptions || "–" },
+    { key: "family", label: "Family", sort: (c) => c.family, render: (c) => c.family || "–" },
+    { key: "pharm", label: "Usual pharmacy", sort: (c) => c.usualPharmacy || null, render: (c) => c.usualPharmacy || "–" },
+    { key: "chat", label: "Support chat", sort: (c) => (c.chat ? ["waiting", "answered", "closed"].indexOf(c.chat) : null), csv: (c) => c.chat ?? "", render: (c) => c.chat === "waiting" ? <Chip tone="amber">Waiting</Chip> : c.chat ? <span className="t-caption text-ink-2">{c.chat === "answered" ? "Answered" : "Closed"}</span> : "–" },
+    { key: "open", label: "", render: (c) => <Button small tone="ghost" onClick={() => setOpen(open === c.key ? null : c.key)}>{open === c.key ? "Close" : "Profile"}</Button> },
+  ];
   return (
     <div className="space-y-4">
-      <Box title={`Customers${d ? ` · ${d.total}` : ""}`} right={<input className={`${field} h-8 w-72`} placeholder="Name, mobile (4+ digits) or order number" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search customers" />} note="Most recent first. Numbers are masked; a shift lead or city manager can reveal one (logged).">
-        <Err e={err} />
-        {d && (d.items.length === 0 ? <p className="t-caption text-muted">No customer matches.</p> : <Table head={["Customer", "Mobile", "Area", "Orders", "Spent", "Last order", "MedMate Money", ""]} rows={d.items.map((c: Any) => [<b key="n">{c.name}</b>, c.phoneMasked, c.area || "–", c.orders, inr(c.spent), c.lastOrder ? date(c.lastOrder) : "–", inr(c.wallet), <Button key="o" small tone="ghost" onClick={() => setOpen(open === c.key ? null : c.key)}>{open === c.key ? "Close" : "Profile"}</Button>])} />)}
+      {d && <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+        {tiles.map(([k, v, warn]) => <div key={k} className={`rounded-xl px-3 py-2 ${warn ? "bg-gold-100 ring-1 ring-gold" : "bg-surface ring-1 ring-line"}`}><dt className="t-caption text-muted">{k}</dt><dd className="text-lg font-bold">{v}</dd></div>)}
+      </dl>}
+      <Box title={`Customers${d ? ` · ${shown.length} of ${d.total}` : ""}`} note="Newest order first; click a heading to sort. Numbers are masked; a shift lead or city manager can reveal one in the profile (logged). Health details are never shown here.">
+        <div className="mb-3 space-y-2">
+          <FilterBar active={active || !!q} clear={() => { setQ(""); setJoined(""); setLast(""); setCount(""); setArea(""); setPharm(""); setF(NOFLAGS); }}>
+            <Search value={q} set={setQ} placeholder="Name, mobile (4+ digits) or order number" width="w-72" />
+            <Sel label="Joined" all="Joined any time" value={joined} set={setJoined} options={[["today", "Joined today"], ["7", "Joined in 7 days"], ["30", "Joined in 30 days"], ["90", "Joined in 90 days"]]} />
+            <Sel label="Last order" all="Last order any time" value={last} set={setLast} options={[["in7", "Ordered in 7 days"], ["in30", "Ordered in 30 days"], ["not30", "No order for 30+ days"], ["not90", "No order for 90+ days"], ["never", "Never ordered"]]} />
+            <Sel label="Number of orders" all="Any number of orders" value={count} set={setCount} options={[["0", "No orders", rows.filter((c) => c.orders === 0).length], ["1", "1 order (first-timers)", rows.filter((c) => c.orders === 1).length], ["2", "2+ orders (repeat)", rows.filter((c) => c.orders >= 2).length], ["5", "5+ orders", rows.filter((c) => c.orders >= 5).length]]} />
+            <Sel label="Area" all="All areas" value={area} set={setArea} options={countBy(rows, (c) => c.locality)} />
+            <Sel label="Usual pharmacy" all="Any usual pharmacy" value={pharm} set={setPharm} options={countBy(rows, (c) => c.usualPharmacy)} />
+          </FilterBar>
+          <div className="flex flex-wrap gap-1.5">
+            {([["live", "Order in progress"], ["open", "Open complaint"], ["overdue", "Complaint overdue"], ["toPay", "Refund to pay"], ["chat", "Chat waiting"], ["wallet", "Has MedMate Money"], ["cod", "Pays cash"], ["low", "Gave a low rating"], ["returns", "Returned something"], ["rx", "Has prescriptions"], ["noName", "No name yet"]] as [keyof typeof NOFLAGS, string][]).map(([k, t]) => <Toggle key={k} on={f[k]} set={(v) => setF({ ...f, [k]: v })}>{t} ({n(k)})</Toggle>)}
+          </div>
+          <Err e={err} />
+          {d && d.more > 0 && <p className="t-caption text-muted">Showing the 2,000 most recent; search to find the other {d.more}.</p>}
+        </div>
+        {d && <DataTable rows={shown} cols={cols} rowKey={(c) => c.key} initialSort={["last", "desc"]} csvName="customers" empty="No customer matches these filters."
+          rowClass={(c) => (c.casesOverdue ? "bg-red/5" : c.chat === "waiting" || c.refundsToPay ? "bg-gold-100/40" : "")} />}
       </Box>
       {open && <CustomerProfile key={open} custKey={open} role={role} />}
     </div>
