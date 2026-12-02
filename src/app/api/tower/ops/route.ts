@@ -10,7 +10,8 @@ import { businessCards, promotedNow, subOf, syncStores } from "@/server/business
 import { importStock, setOut, stockOf } from "@/server/stock";
 import { HANDOVER_TAGS, listHandovers, logAction } from "@/server/tower/service";
 import { orderRows } from "@/server/user";
-import { getSettings, setRain } from "@/server/tower/settings";
+import { problemHistory } from "@/server/tower/reports";
+import { getSettings, setRain, visiblePharmacies } from "@/server/tower/settings";
 import { requireStaff, type Staff } from "@/server/tower/staff";
 
 /**
@@ -90,6 +91,15 @@ export const GET = handle(async (req) => {
       };
     }).sort((x, y) => y.at - x.at);
     return json({ items, from, to });
+  }
+  if (view === "problems") {
+    if (to - from > 92 * 864e5) throw new HttpError(400, "Choose up to 92 days");
+    // Only problems in the pharmacies this person works (desk agents and support see their zones).
+    const vis = visiblePharmacies(s, me, q.get("city") ?? undefined).pharmacies;
+    const phOf = new Map((await orderRows({ placedSince: from - 3 * 864e5 })).map((r) => [r.id, String((r.data as { phId?: string }).phId ?? r.ph_id ?? "")]));
+    const items = (await problemHistory(from, to)).filter((p) => (p.orderId ? vis.has(phOf.get(p.orderId) ?? "") : p.id.startsWith("store:") ? vis.has(p.id.split(":")[1]) : true))
+      .map((p) => ({ ...p, phId: p.orderId ? phOf.get(p.orderId) ?? null : p.id.startsWith("store:") ? p.id.split(":")[1] : null }));
+    return json({ items, pharmacies: PHARMACIES.filter((x) => vis.has(x.id)).map((x) => ({ id: x.id, name: x.name })) });
   }
   if (view === "handovers") return json({ items: await listHandovers(from, to), tags: HANDOVER_TAGS });
   if (view === "case_rule") {

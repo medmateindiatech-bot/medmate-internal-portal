@@ -31,6 +31,25 @@ export async function recordProblems(problems: Problem[], now = Date.now()) {
   }
 }
 
+/**
+ * Every urgent or "soon" problem first seen between two times, with the first staff action on its order after it
+ * appeared (who and how long after), for the Problems tab's history. Pharmacy and rider problems have no order, so no
+ * first action is matched for them.
+ */
+export async function problemHistory(from: number, to: number) {
+  const dayList = days(from, to);
+  const keys = (await Promise.all(dayList.map((d) => dbList("tower", `prob:${d}:`)))).flat();
+  const probs = (await dbGetMany<{ at: number; rule: string; level: string; orderId: string }>("tower", keys)).map((x) => ({ ...x.value, id: x.key.split(":").slice(2).join(":") })).filter((p) => p.at >= from && p.at < to);
+  const logKeys = (await Promise.all([...dayList, ...days(to, Math.min(to + 2 * 864e5, Date.now() + 864e5))].map((d) => dbList("tower", `log:${d}:`)))).flat();
+  const logs = (await dbGetMany<LogLine>("tower", [...new Set(logKeys)])).map((x) => x.value).filter((l) => l.orderId && l.by !== "system" && !l.by.startsWith("store:") && !l.by.startsWith("rider:") && l.action !== "reveal").sort((a, b) => a.at - b.at);
+  const byOrder = new Map<string, LogLine[]>();
+  for (const l of logs) { const list = byOrder.get(l.orderId!) ?? []; list.push(l); byOrder.set(l.orderId!, list); }
+  return probs.sort((a, b) => b.at - a.at).map((p) => {
+    const first = p.orderId ? (byOrder.get(p.orderId) ?? []).find((l) => l.at >= p.at) : undefined;
+    return { ...p, firstAt: first?.at ?? null, firstBy: first?.name ?? null, firstAction: first?.action ?? null };
+  });
+}
+
 type Ord = RuleOrder & { phId: string; via?: string; pay?: string; total?: number; cancelledBy?: string; cancelReason?: string; cancelledAt?: number; offers?: Record<string, { round: number; answer?: string }>; packed?: Record<string, { at: number }>; lines?: { id: string }[]; rider?: { name?: string }; rating?: { stars?: number }; ret?: { status?: string } };
 
 export async function buildReport(me: Staff, opts: { from: number; to: number; city?: string }) {

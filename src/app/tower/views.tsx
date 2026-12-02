@@ -24,10 +24,16 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
   const [rx, setRx] = useState(false);
   const [about, setAbout] = useState("");
   const [sort, setSort] = useState<QSort>("urgent");
+  const [view, setView] = useState("open");
+  const [zone, setZone] = useState("");
+  const [stage, setStage] = useState("");
+  const [cold, setCold] = useState(false);
+  const [waiting, setWaiting] = useState(false);
   const byId = useMemo(() => new Map(snap.orders.map((o) => [o.id, o])), [snap.orders]);
   const base = snap.problems.filter((p) => showGrey || p.level !== "grey");
   const claimName = (p: Prob) => snap.claims[p.id]?.name ?? "";
   const phOf = (p: Prob) => byId.get(p.orderId)?.phName ?? "";
+  const zoneOfP = (p: Prob) => { const id = byId.get(p.orderId)?.phId ?? (p.target?.kind === "store" ? p.target.id : ""); return id ? snap.zones.find((z) => z.pharmacies.includes(id))?.name ?? "No zone" : ""; };
   const leftOf = (p: Prob) => { const o = byId.get(p.orderId); return o?.deadline ? o.deadline - snap.now : null; };
   // Everything except the claim pills, so each pill shows how many it would leave.
   const filtered = base.filter((p) => {
@@ -39,7 +45,11 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
     if (express && o?.speed !== "express") return false;
     if (cash && o?.pay !== "cod") return false;
     if (rx && !o?.lines.some((l) => l.rx)) return false;
-    return textMatch(q, p.orderId, p.title, RULE_NAME[p.rule], o?.phName, o?.address?.label, o?.rider?.name, claimName(p));
+    if (zone && zoneOfP(p) !== zone) return false;
+    if (stage && String(o?.stage ?? "") !== stage) return false;
+    if (cold && !o?.coldChain) return false;
+    if (waiting && snap.now - p.since < 15 * 60000) return false;
+    return textMatch(q, p.orderId, p.title, RULE_NAME[p.rule], o?.phName, o?.address?.label, o?.address?.pin, o?.rider?.name, o?.name, claimName(p));
   });
   const pill = (k: QFilter, p: Prob) => (k === "unclaimed" ? !snap.claims[p.id] : k === "mine" ? snap.claims[p.id]?.by === snap.me.id : k === "red" ? p.level === "red" : true);
   const order: Record<QSort, (a: Prob, b: Prob) => number> = {
@@ -53,11 +63,39 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
   const list = filtered.filter((p) => pill(f, p)).sort(order[sort]);
   const grey = snap.problems.filter((p) => p.level === "grey").length;
   const types = countBy(base, (p) => p.rule, (k) => RULE_NAME[k] ?? k);
-  const active = !!(rule || ph || who || q || express || cash || rx || about);
-  const clear = () => { setRule(""); setPh(""); setWho(""); setQ(""); setExpress(false); setCash(false); setRx(false); setAbout(""); };
+  const active = !!(rule || ph || who || q || express || cash || rx || about || zone || stage || cold || waiting);
+  const clear = () => { setRule(""); setPh(""); setWho(""); setQ(""); setExpress(false); setCash(false); setRx(false); setAbout(""); setZone(""); setStage(""); setCold(false); setWaiting(false); };
+  const openP = snap.problems.filter((p) => p.level !== "grey");
+  const oldest = openP.length ? Math.max(...openP.map((p) => snap.now - p.since)) : 0;
+  const claimers = countBy(openP.filter((p) => snap.claims[p.id]), claimName);
+  const orderIds = new Set(openP.filter((p) => p.orderId).map((p) => p.orderId));
+  const go = (p: Prob) => (p.target ? goTab?.(p.target.kind === "store" ? "pharmacies" : "riders") : open(p.orderId));
+  const tcols: Col<Prob>[] = [
+    { key: "level", label: "Urgency", sort: (p) => LEVEL_RANK[p.level], csv: (p) => LEVEL[p.level].label, render: (p) => <span className="flex items-center gap-1.5"><span className={`size-2.5 rounded-full ${LEVEL[p.level].dot}`} /><Chip tone={p.level === "red" ? "red" : p.level === "amber" ? "amber" : "plain"}>{p.code}</Chip></span> },
+    { key: "title", label: "Problem", sort: (p) => p.title, render: (p) => <button type="button" className="text-left font-semibold underline" onClick={() => go(p)}>{p.title}</button> },
+    { key: "type", label: "Type", sort: (p) => RULE_NAME[p.rule] ?? p.rule, render: (p) => <span className="t-caption">{RULE_NAME[p.rule] ?? p.rule}</span> },
+    { key: "order", label: "Order", sort: (p) => p.orderId || null, render: (p) => (p.orderId ? `#${p.orderId}` : <span className="t-caption">{p.target?.kind === "store" ? "Pharmacy" : "Rider"}</span>) },
+    { key: "stage", label: "Stage", sort: (p) => byId.get(p.orderId)?.stage ?? null, csv: (p) => STAGE[byId.get(p.orderId)?.stage ?? -1] ?? "", render: (p) => <span className="t-caption">{STAGE[byId.get(p.orderId)?.stage ?? -1] ?? ""}</span> },
+    { key: "ph", label: "Pharmacy", sort: (p) => phOf(p), render: (p) => <><p className="t-caption">{phOf(p)}</p><p className="t-micro text-muted">{zoneOfP(p)}</p></> },
+    { key: "waiting", label: "Waiting", sort: (p) => snap.now - p.since, csv: (p) => Math.round((snap.now - p.since) / 60000), render: (p) => <span className={`t-caption ${snap.now - p.since > 15 * 60000 ? "font-semibold text-red" : ""}`}>{ago(snap.now - p.since)}<span className="block text-muted">since {clock(p.since)}</span></span> },
+    { key: "promise", label: "Promise", sort: (p) => leftOf(p), csv: (p) => { const o = byId.get(p.orderId); return o?.deadline ? promise(o, snap.now).label : ""; }, render: (p) => { const o = byId.get(p.orderId); if (!o?.deadline) return ""; const pr = promise(o, snap.now); return <span className={`t-caption ${pr.late ? "font-bold text-red" : ""}`}>{pr.label}</span>; } },
+    { key: "who", label: "Claimed by", sort: (p) => claimName(p) || null, render: (p) => { const c = snap.claims[p.id]; return c ? <span className="t-caption">{c.by === snap.me.id ? "You" : c.name}{"at" in c && c.at ? <span className="block text-muted">{ago(snap.now - c.at)} ago</span> : null}</span> : snap.me.canAct ? <Button small tone="secondary" onClick={() => claim(p)}>Claim</Button> : <span className="t-caption text-red">Nobody</span>; } },
+    { key: "fix", label: "Try", csv: (p) => FIX[p.rule], render: (p) => <span className="t-micro text-ink-2">{FIX[p.rule]}</span> },
+  ];
   const claim = async (p: Prob) => { const r = await post({ action: "claim", problemId: p.id }); onDone(r.ok ? "Claimed" : r.error ?? "Could not claim"); };
   return (
     <div className="space-y-3">
+      <Tiles cols="lg:grid-cols-6" items={[
+        ["Open problems", openP.length], ["Urgent", openP.filter((p) => p.level === "red").length, openP.some((p) => p.level === "red")],
+        ["Nobody has taken", openP.filter((p) => !snap.claims[p.id]).length, openP.some((p) => !snap.claims[p.id] && p.level === "red")], ["Yours", openP.filter((p) => snap.claims[p.id]?.by === snap.me.id).length],
+        ["Waiting 15+ min", openP.filter((p) => snap.now - p.since > 15 * 60000).length, openP.some((p) => snap.now - p.since > 15 * 60000)], ["Longest wait", oldest ? ago(oldest) : "–"],
+        ["Orders affected", orderIds.size], ["Late orders among them", [...orderIds].filter((id) => { const o = byId.get(id); return o && promise(o, snap.now).late; }).length],
+        ["About pharmacies", openP.filter((p) => p.target?.kind === "store").length], ["About riders", openP.filter((p) => p.target?.kind === "rider").length],
+        ["People on problems", claimers.length], ["Being watched", grey],
+      ]} />
+      {claimers.length > 0 && <p className="t-caption text-ink-2"><span className="text-muted">Who has what: </span>{claimers.map(([k, , n]) => <button key={k} type="button" className={`mr-3 hover:underline ${who === k ? "font-bold text-forest" : ""}`} onClick={() => setWho(who === k ? "" : k)}>{k} <b>{n}</b></button>)}</p>}
+      <Pills label="View" value={view} set={setView} options={[["open", "Open now", list.length], ["table", "Table", list.length], ["history", "History"]]} />
+      {view === "history" ? <ProblemHistory snap={snap} open={open} /> : <>
       <div className="flex flex-wrap items-center gap-2">
         <Pills<QFilter> label="Show" value={f} set={setF} options={(["all", "unclaimed", "mine", "red"] as QFilter[]).map((k) => [k, { all: "All", unclaimed: "Unclaimed", mine: "Mine", red: "Urgent only" }[k], filtered.filter((p) => pill(k, p)).length])} />
         <label className="t-caption ml-auto flex items-center gap-2 text-ink-2"><input type="checkbox" checked={showGrey} onChange={(e) => setShowGrey(e.target.checked)} /> Show {grey} being watched</label>
@@ -71,6 +109,10 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
         <Toggle on={express} set={setExpress}>Express</Toggle>
         <Toggle on={cash} set={setCash}>Cash</Toggle>
         <Toggle on={rx} set={setRx}>Prescription</Toggle>
+        {snap.zones.length > 1 && <Sel label="Zone" all="Every zone" value={zone} set={setZone} options={countBy(base.filter((p) => zoneOfP(p)), zoneOfP)} />}
+        <Sel label="Order stage" all="Any stage" value={stage} set={setStage} options={countBy(base.filter((p) => byId.get(p.orderId)), (p) => String(byId.get(p.orderId)!.stage), (k) => STAGE[Number(k)] ?? k)} />
+        <Toggle on={cold} set={setCold}>Cold chain</Toggle>
+        <Toggle on={waiting} set={setWaiting}>Waiting 15+ min</Toggle>
         <select className={`${field} h-8`} value={sort} onChange={(e) => setSort(e.target.value as QSort)} aria-label="Sort">
           {([["urgent", "Most urgent first"], ["oldest", "Waiting longest first"], ["newest", "Newest first"], ["late", "Closest to late first"], ["pharmacy", "By pharmacy"], ["type", "By problem type"]] as const).map(([k, t]) => <option key={k} value={k}>Sort: {t}</option>)}
         </select>
@@ -81,7 +123,7 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
           {[...types].sort((a, b) => b[2] - a[2]).map(([k, t, n]) => <button key={k} type="button" className={`underline-offset-2 hover:underline ${rule === k ? "font-bold text-forest" : ""}`} onClick={() => setRule(rule === k ? "" : k)}>{t} <b>{n}</b></button>)}
         </p>
       )}
-      {list.length === 0 ? (
+      {view === "table" ? <DataTable rows={list} cols={tcols} rowKey={(p) => p.id} initialSort={["level", "asc"]} csvName="problems" rowClass={(p) => (p.level === "red" && !snap.claims[p.id] ? "bg-red-bg/40" : "")} empty={active || f !== "all" ? "Nothing matches these filters." : "Nothing needs a person right now."} /> : list.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-line-2 bg-surface px-6 py-14 text-center">
           <p className="t-h3">{active || f !== "all" ? "Nothing matches these filters" : "Nothing needs a person right now"}</p>
           <p className="t-caption mt-1 text-muted">{active || f !== "all" ? <button type="button" className="font-semibold text-green-700 underline" onClick={() => { clear(); setF("all"); }}>Show everything</button> : `${snap.stats.live} live orders are moving on their own. New problems appear here with a sound.`}</p>
@@ -112,7 +154,7 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
                 </button>
                 <span className="t-caption w-20 shrink-0 text-right text-muted" title={`Raised at ${clock(p.since)}`}>{ago(snap.now - p.since)}</span>
                 <div className="flex w-40 shrink-0 justify-end gap-2">
-                  {c ? <span className="t-caption self-center text-right font-semibold text-ink-2">{c.by === snap.me.id ? "You" : c.name}</span>
+                  {c ? <span className="t-caption self-center text-right font-semibold text-ink-2">{c.by === snap.me.id ? "You" : c.name}{"at" in c && c.at ? <span className="t-micro block font-normal text-muted">{ago(snap.now - c.at)} ago</span> : null}</span>
                     : snap.me.canAct && <Button small tone="secondary" onClick={() => claim(p)}>Claim</Button>}
                   <Button small onClick={() => (p.target ? goTab?.(p.target.kind === "store" ? "pharmacies" : "riders") : open(p.orderId))}>Open</Button>
                 </div>
@@ -122,6 +164,71 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
         </ul>
       )}
       <p className="t-caption text-muted">Showing {list.length} of {snap.problems.length} problems{!showGrey && grey ? ` (${grey} being watched are hidden)` : ""}.</p>
+      </>}
+    </div>
+  );
+}
+
+
+/** Problems first seen in a period, whether they are still open, and how soon a person first acted on the order. */
+function ProblemHistory({ snap, open }: { snap: Snap; open: Open }) {
+  const now = snap.now;
+  const [period, setPeriod] = useState("1");
+  const [custom, setCustom] = useState({ from: iso(now - 6 * 864e5), to: iso(now) });
+  const [from, to] = period === "custom" ? [custom.from, custom.to] : [iso(now - (Number(period) - 1) * 864e5), iso(now)];
+  const { d, err } = useOps(`view=problems&from=${from}&to=${to}&city=${snap.city.id}`);
+  const [q, setQ] = useState("");
+  const [rule, setRule] = useState("");
+  const [level, setLevel] = useState("");
+  const [ph, setPh] = useState("");
+  const [who, setWho] = useState("");
+  const [state, setState] = useState("all");
+  const [noAction, setNoAction] = useState(false);
+  type H = { id: string; at: number; rule: string; level: string; orderId: string; phId: string | null; firstAt: number | null; firstBy: string | null; firstAction: string | null };
+  const openIds = new Set(snap.problems.map((p) => p.id));
+  const phName = (id: string | null) => (d?.pharmacies ?? []).find((x: { id: string }) => x.id === id)?.name ?? "";
+  const all: (H & { isOpen: boolean; react: number | null })[] = (d?.items ?? []).map((h: H) => ({ ...h, isOpen: openIds.has(h.id), react: h.firstAt ? Math.round((h.firstAt - h.at) / 60000) : null }));
+  const base = all.filter((h) => (!rule || h.rule === rule) && (!level || h.level === level) && (!ph || h.phId === ph) && (!who || h.firstBy === who) && (!noAction || (h.orderId && h.react === null)) && textMatch(q, h.orderId, RULE_NAME[h.rule], h.firstBy, phName(h.phId)));
+  const rows = base.filter((h) => state === "all" || (state === "open" ? h.isOpen : !h.isOpen));
+  const reacts = all.filter((h) => h.react !== null).map((h) => h.react!).sort((a, b) => a - b);
+  const median = reacts.length ? reacts[Math.floor(reacts.length / 2)] : null;
+  const m = (x: number) => (x < 1 ? "under 1 min" : x < 60 ? `${x} min` : `${Math.floor(x / 60)} h ${x % 60} min`);
+  const byRule = countBy(all, (h) => h.rule, (r) => RULE_NAME[r] ?? r).sort((a, b) => b[2] - a[2]);
+  const cols: Col<(typeof all)[number]>[] = [
+    { key: "at", label: "Seen", sort: (h) => h.at, csv: (h) => new Date(h.at).toISOString(), render: (h) => <span className="t-caption whitespace-nowrap">{new Date(h.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span> },
+    { key: "level", label: "Urgency", sort: (h) => h.level, render: (h) => <Chip tone={h.level === "red" ? "red" : "amber"}>{h.level === "red" ? "Urgent" : "Soon"}</Chip> },
+    { key: "rule", label: "Type", sort: (h) => RULE_NAME[h.rule] ?? h.rule, render: (h) => RULE_NAME[h.rule] ?? h.rule },
+    { key: "order", label: "Order", sort: (h) => h.orderId || null, render: (h) => (h.orderId ? <button type="button" className="font-semibold text-green-700 underline" onClick={() => open(h.orderId)}>#{h.orderId}</button> : <span className="t-caption">{h.id.startsWith("store:") ? "Pharmacy" : "Rider"}</span>) },
+    { key: "ph", label: "Pharmacy", sort: (h) => phName(h.phId), render: (h) => <span className="t-caption">{phName(h.phId)}</span> },
+    { key: "react", label: "First action after", sort: (h) => h.react, csv: (h) => h.react, render: (h) => (h.react === null ? (h.orderId ? <span className="t-caption text-muted">No staff action</span> : "") : <span className={`t-caption ${h.react > 15 ? "font-semibold text-red" : ""}`}>{m(h.react)}</span>) },
+    { key: "by", label: "By", sort: (h) => h.firstBy ?? "", render: (h) => <span className="t-caption">{h.firstBy ?? ""}{h.firstAction ? <span className="block text-muted">{actionName(h.firstAction)}</span> : null}</span> },
+    { key: "state", label: "Now", sort: (h) => (h.isOpen ? 0 : 1), csv: (h) => (h.isOpen ? "Still open" : "Cleared"), render: (h) => (h.isOpen ? <Chip tone="amber">Still open</Chip> : <Chip tone="green">Cleared</Chip>) },
+  ];
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Pills label="Period" value={period} set={setPeriod} options={[["1", "Today"], ["2", "Today and yesterday"], ["7", "7 days"], ["30", "30 days"], ["custom", "Choose dates"]]} />
+        {period === "custom" && <span className="flex items-center gap-1.5 text-sm"><input type="date" className={`${field} h-8`} value={custom.from} max={custom.to} onChange={(e) => setCustom({ ...custom, from: e.target.value })} aria-label="From" />to<input type="date" className={`${field} h-8`} value={custom.to} min={custom.from} max={iso(now)} onChange={(e) => setCustom({ ...custom, to: e.target.value })} aria-label="To" /></span>}
+      </div>
+      <Err e={err} />
+      {!d ? <p className="t-caption text-muted">Loading…</p> : <>
+        <Tiles cols="lg:grid-cols-6" items={[
+          ["Problems raised", all.length], ["Urgent", all.filter((h) => h.level === "red").length], ["Still open", all.filter((h) => h.isOpen).length, all.some((h) => h.isOpen)],
+          ["Median time to first action", median === null ? "–" : m(median)], ["Acted on after 15+ min", reacts.filter((x) => x > 15).length, reacts.some((x) => x > 15)], ["No staff action yet", all.filter((h) => h.orderId && h.react === null).length],
+        ]} />
+        {byRule.length > 0 && <p className="t-caption flex flex-wrap gap-x-3 gap-y-1 text-ink-2"><span className="text-muted">Most common:</span>{byRule.map(([k, t, n]) => <button key={k} type="button" className={`hover:underline ${rule === k ? "font-bold text-forest" : ""}`} onClick={() => setRule(rule === k ? "" : k)}>{t} <b>{n}</b></button>)}</p>}
+        <Pills label="Now" value={state} set={setState} options={[["all", "All", base.length], ["open", "Still open", base.filter((h) => h.isOpen).length], ["cleared", "Cleared", base.filter((h) => !h.isOpen).length]]} />
+        <FilterBar active={state !== "all" || !!(q || rule || level || ph || who) || noAction} clear={() => { setState("all"); setQ(""); setRule(""); setLevel(""); setPh(""); setWho(""); setNoAction(false); }}>
+          <Search value={q} set={setQ} placeholder="Order, type, person, pharmacy" />
+          <Sel label="Type" all="Every type" value={rule} set={setRule} options={countBy(all, (h) => h.rule, (r) => RULE_NAME[r] ?? r)} />
+          <Sel label="Urgency" all="Any urgency" value={level} set={setLevel} options={countBy(all, (h) => h.level, (l) => (l === "red" ? "Urgent" : "Soon"))} />
+          <Sel label="Pharmacy" all="Every pharmacy" value={ph} set={setPh} options={countBy(all.filter((h) => h.phId), (h) => h.phId, (id) => phName(id) || id)} />
+          <Sel label="First acted" all="Anyone" value={who} set={setWho} options={countBy(all.filter((h) => h.firstBy), (h) => h.firstBy)} />
+          <Toggle on={noAction} set={setNoAction}>No staff action</Toggle>
+        </FilterBar>
+        <DataTable rows={rows} cols={cols} rowKey={(h) => `${h.id}-${h.at}`} initialSort={["at", "desc"]} csvName="problem-history" empty={all.length ? "No problem matches these filters." : "No problems were raised in these dates."} />
+        <p className="t-caption text-muted">Each urgent or soon problem is counted once a day, when it was first seen that day (one still open after midnight counts again the next day). &quot;First action after&quot; is the first thing a tower person did on that order afterwards (claiming, a note, a call, a change). Pharmacy and rider problems have no order, so no action is matched.</p>
+      </>}
     </div>
   );
 }
