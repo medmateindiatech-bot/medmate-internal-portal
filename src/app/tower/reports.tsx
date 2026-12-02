@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { buildReport } from "@/server/tower/reports";
-import { Button, field, inr, RULE_NAME as RULE } from "./kit";
+import { ACTION_NAME, Button, field, inr, RULE_NAME as RULE } from "./kit";
 import { DataTable, Pills, Search, Toggle, textMatch, type Col } from "./grid";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = Record<string, any>;
@@ -13,7 +13,6 @@ type Any = Record<string, any>;
  */
 type R = Omit<Awaited<ReturnType<typeof buildReport>>, "perOrder"> & { orders: number };
 const iso = (t: number) => new Date(t + 5.5 * 3600e3).toISOString().slice(0, 10);
-const ACTION: Record<string, string> = { advance: "Moved an order on", flag: "Flagged a problem", note: "Internal note", credit: "Goodwill credit", cancel_order: "Cancelled an order", cancel_parcel: "Cancelled a parcel", approve_return: "Approved a return", unlock_otp: "Unlocked a delivery code", cold_decision: "Cold-chain decision", clear_sos: "Closed an SOS", cash_deposit: "Recorded a cash deposit", return_decision: "Decided a return", approval_asked: "Asked for approval", approval_given: "Approved", approval_declined: "Declined a request", close_store: "Opened/closed a pharmacy", handover: "Wrote a handover", handover_ack: "Read a handover", settings: "Changed settings", export: "Downloaded a report", call: "Masked call", printed: "Printed the fallback sheet", sign_in: "Signed in with Google", dispatch_open: "Opened a trip to all riders", eta_apply: "Changed promised times", rain_mode: "Rain mode", stock: "Changed pharmacy stock", case_open: "Opened a case", case_resolve: "Resolved a case", refund_paid: "Recorded a refund payment", partner_record: "Updated a pharmacy record", pharmacy_payout: "Paid a pharmacy", rider_record: "Updated a rider record", rider_status: "Suspended/reinstated a rider", fraud_review: "Reviewed a fraud flag", auto_dispatch: "Offered a trip to a rider", offer: "Pharmacy offer", promotion: "Pharmacy promotion", plan: "Pharmacy plan", plan_bill: "Plan bill", lead: "Sales lead", go_live: "Pharmacy went live", place: "Hospital, nursing home or clinic", rider_pay: "Paid a rider", concern_answer: "Answered a rider concern", reveal_phone: "Saw a phone number", chat_close: "Closed a support chat", rx_verified: "Checked a prescription", rider_concern: "Rider raised a concern", concern_resolved: "Closed a rider concern", breach_logged: "Logged a data breach", breach_updated: "Updated a data breach", demo_data: "Demo data", duty: "Rider went on or off duty", offer_missed: "Pharmacy missed an offer", privacy_closed: "Closed a privacy request", reveal: "Saw a phone number", sos: "Rider SOS", store_paused: "Pharmacy paused itself", store_rx_view: "Pharmacy viewed a prescription", store_stock: "Pharmacy changed stock" };
 
 type Range = "today" | "yesterday" | "7" | "30" | "month" | "lastmonth" | "custom";
 type Dim = "pharmacy" | "area" | "rider" | "hour" | "speed" | "pay" | "zone";
@@ -121,7 +120,7 @@ export function Reports({ city }: { city: string }) {
           <div className="grid gap-4 lg:grid-cols-3">
             <Table title="Problems raised" rows={r.problemsByRule.map(([k, n]) => [RULE[k] ?? k, n])} empty="No problems in this period" />
             <Table title="Why MedMate cancelled" rows={r.cancelReasons} empty="No cancellations by MedMate" />
-            <Table title="Staff actions" rows={r.actionsByType.map(([k, n]) => [ACTION[k] ?? k, n])} empty="No staff actions" />
+            <Table title="Staff actions" rows={r.actionsByType.map(([k, n]) => [ACTION_NAME[k] ?? k, n])} empty="No staff actions" />
           </div>
           {r.byDay.length > 1 && <DataTable rows={r.byDay as Any[]} cols={dcols} rowKey={(d) => d.day} initialSort={["day", "asc"]} csvName={`report-by-day-${from}-to-${to}`} />}
           <p className="t-caption text-muted">Built from order records, the activity log and the problems the tower raised. Problems are counted from when this version of the tower started recording them. Green arrows are better than the period before, red worse.</p>

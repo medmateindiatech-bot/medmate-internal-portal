@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ago, Button, Chip, clock, field, FIX, inr, LEVEL, post, promise, RULE_NAME, SPEED, STAGE, type LogLine, type Prob, type Snap, type TowerOrder } from "./kit";
-import { countBy, DataTable, FilterBar, Pills, Search, Sel, Tiles, Toggle, textMatch } from "./grid";
+import { actionName, ago, Button, Chip, clock, field, FIX, inr, LEVEL, post, promise, RULE_NAME, SPEED, STAGE, type LogLine, type Prob, type Snap, type TowerOrder } from "./kit";
+import { countBy, DataTable, FilterBar, Pills, Search, Sel, Tiles, Toggle, textMatch, type Col } from "./grid";
 import { Err, iso, useOps } from "./ops";
 
 type Open = (id: string) => void;
@@ -315,33 +315,191 @@ export function Handover({ snap, onDone }: { snap: Snap; onDone: Done }) {
 }
 
 // ------------------------------------------------------------------ Activity log
-export function Activity({ open }: { open: Open }) {
-  const [items, setItems] = useState<LogLine[] | null>(null);
+const GROUPS: [string, string, string[]][] = [
+  ["orders", "Orders and delivery", ["advance", "flag", "note", "cancel_order", "cancel_parcel", "unlock_otp", "cold_decision", "call", "auto_dispatch", "dispatch_open", "offer_missed", "eta_apply", "rain_mode", "store_accept", "store_decline", "store_packed", "store_short"]],
+  ["money", "Money", ["credit", "cash_deposit", "refund_paid", "pharmacy_payout", "rider_pay", "plan_bill"]],
+  ["cases", "Returns, complaints and chat", ["approve_return", "return_decision", "case_open", "case_resolve", "chat_close"]],
+  ["riders", "Riders", ["clear_sos", "sos", "duty", "rider_record", "rider_status", "rider_concern", "concern_answer", "concern_resolved"]],
+  ["pharmacies", "Pharmacies", ["close_store", "stock", "partner_record", "offer", "promotion", "plan", "lead", "go_live", "place", "store_stock", "store_paused", "store_closed", "store_opened"]],
+  ["rx", "Prescriptions and compliance", ["rx_verified", "rx_rejected", "store_rx_view", "store_rx", "breach_logged", "breach_updated", "privacy_closed", "fraud_review"]],
+  ["privacy", "Phone numbers, downloads and printing", ["reveal", "reveal_phone", "export", "printed"]],
+  ["shift", "Shift and approvals", ["handover", "handover_ack", "approval_asked", "approval_given", "approval_declined", "claim", "release"]],
+  ["system", "Settings and sign-in", ["settings", "sign_in", "demo_data"]],
+];
+const GROUP_OF = new Map(GROUPS.flatMap(([g, , acts]) => acts.map((x) => [x, g] as const)));
+const GROUP_NAME = Object.fromEntries(GROUPS.map(([g, n]) => [g, n])) as Record<string, string>;
+/** Actions a manager would want to look over: seeing private details, downloads, money, cancellations, overrides, settings. */
+const SENSITIVE = new Set(["reveal", "reveal_phone", "export", "printed", "store_rx_view", "settings", "credit", "cancel_order", "cancel_parcel", "refund_paid", "pharmacy_payout", "rider_pay", "rider_status", "unlock_otp", "approval_given", "demo_data", "breach_logged"]);
+const KIND: Record<string, string> = { staff: "Tower staff", store: "Pharmacy", rider: "Rider", review: "Prescription reviewer", system: "Automatic" };
+const kindOf = (by: string) => (by === "system" ? "system" : by.startsWith("store:") ? "store" : by.startsWith("rider:") ? "rider" : by.startsWith("review:") ? "review" : "staff");
+type Act = LogLine & { kind: string; group: string; label: string; day: string; hour: number; sensitive: boolean };
+const stampOf = (t: number) => new Date(t).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", second: "2-digit" });
+function useActivity(q: string | null, every = 0) {
+  const [d, setD] = useState<{ items: LogLine[]; more: number } | null>(null);
+  const [err, setErr] = useState("");
   useEffect(() => {
-    const load = () => fetch("/api/tower/activity", { cache: "no-store" }).then((r) => r.json()).then((d: { items?: LogLine[] }) => setItems(d.items ?? [])).catch(() => {});
-    void load();
-    const t = setInterval(load, 15000);
-    return () => clearInterval(t);
-  }, []);
-  if (!items) return <p className="t-caption text-muted">Loading…</p>;
+    if (!q) { setD(null); return; }
+    let live = true;
+    const load = () => fetch(`/api/tower/activity?${q}`, { cache: "no-store" }).then(async (x) => { const j = await x.json(); if (!x.ok) throw new Error(j.error); if (live) { setD(j); setErr(""); } }).catch((e) => live && setErr(String(e.message ?? "Could not load")));
+    setD(null); void load();
+    const t = every ? setInterval(load, every) : undefined;
+    return () => { live = false; if (t) clearInterval(t); };
+  }, [q, every]);
+  return { d, err };
+}
+export function Activity({ open }: { open: Open }) {
+  const now = Date.now();
+  const today = iso(now);
+  const [period, setPeriod] = useState("2");
+  const [custom, setCustom] = useState({ from: iso(now - 6 * 864e5), to: today });
+  const [from, to] = period === "custom" ? [custom.from, custom.to] : period === "yesterday" ? [iso(now - 864e5), iso(now - 864e5)] : [iso(now - (Number(period) - 1) * 864e5), today];
+  const [orderBox, setOrderBox] = useState("");
+  const [order, setOrder] = useState("");
+  const range = `from=${from}&to=${to}`;
+  const { d, err } = useActivity(order ? `order=${encodeURIComponent(order)}` : range, !order && to >= today ? 15000 : 0);
+  const [q, setQ] = useState("");
+  const [kind, setKind] = useState("all");
+  const [who, setWho] = useState("");
+  const [role, setRole] = useState("");
+  const [group, setGroup] = useState("");
+  const [action, setAction] = useState("");
+  const [hour, setHour] = useState("");
+  const [onlyOrders, setOnlyOrders] = useState(false);
+  const [onlySensitive, setOnlySensitive] = useState(false);
+  const [onlyMoney, setOnlyMoney] = useState(false);
+  const [hideAuto, setHideAuto] = useState(false);
+  const [as, setAs] = useState("lines");
+  const all: Act[] = useMemo(() => (d?.items ?? []).map((l) => ({ ...l, kind: kindOf(l.by), group: GROUP_OF.get(l.action) ?? "other", label: actionName(l.action), day: iso(l.at), hour: Number(new Date(l.at + 5.5 * 3600e3).toISOString().slice(11, 13)), sensitive: SENSITIVE.has(l.action) })), [d]);
+  const base = all.filter((l) => (!who || l.name === who) && (!role || l.role === role) && (!group || l.group === group) && (!action || l.action === action) && (hour === "" || l.hour === Number(hour))
+    && (!onlyOrders || !!l.orderId) && (!onlySensitive || l.sensitive) && (!onlyMoney || !!l.amount) && (!hideAuto || l.kind !== "system")
+    && textMatch(q, l.name, l.role, l.label, l.action, l.orderId, l.detail, l.amount));
+  const rows = base.filter((l) => kind === "all" || l.kind === kind);
+  const active = kind !== "all" || !!(q || who || role || group || action || hour) || onlyOrders || onlySensitive || onlyMoney || hideAuto;
+  const clear = () => { setKind("all"); setQ(""); setWho(""); setRole(""); setGroup(""); setAction(""); setHour(""); setOnlyOrders(false); setOnlySensitive(false); setOnlyMoney(false); setHideAuto(false); };
+  const money = rows.reduce((t, l) => t + (l.amount ?? 0), 0);
+  const people = useMemo(() => {
+    const m = new Map<string, { by: string; name: string; role: string; kind: string; n: number; orders: Set<string>; sensitive: number; money: number; first: number; last: number; top: Map<string, number> }>();
+    for (const l of rows) {
+      const p = m.get(l.by) ?? { by: l.by, name: l.name, role: l.role, kind: l.kind, n: 0, orders: new Set<string>(), sensitive: 0, money: 0, first: l.at, last: l.at, top: new Map() };
+      p.n++; if (l.orderId) p.orders.add(l.orderId); if (l.sensitive) p.sensitive++; p.money += l.amount ?? 0; p.first = Math.min(p.first, l.at); p.last = Math.max(p.last, l.at); p.top.set(l.label, (p.top.get(l.label) ?? 0) + 1);
+      m.set(l.by, p);
+    }
+    return [...m.values()].map((p) => ({ ...p, orders: p.orders.size, top: [...p.top].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k} ${v}`).join(" · ") }));
+  }, [rows]);
+  const byAction = useMemo(() => {
+    const m = new Map<string, { action: string; label: string; group: string; n: number; people: Set<string>; orders: Set<string>; money: number; last: number }>();
+    for (const l of rows) {
+      const a = m.get(l.action) ?? { action: l.action, label: l.label, group: l.group, n: 0, people: new Set<string>(), orders: new Set<string>(), money: 0, last: 0 };
+      a.n++; a.people.add(l.name); if (l.orderId) a.orders.add(l.orderId); a.money += l.amount ?? 0; a.last = Math.max(a.last, l.at);
+      m.set(l.action, a);
+    }
+    return [...m.values()].map((a) => ({ ...a, people: a.people.size, names: [...a.people].slice(0, 4).join(", "), orders: a.orders.size }));
+  }, [rows]);
+  const byDay = useMemo(() => {
+    const m = new Map<string, { day: string; n: number; staff: number; store: number; rider: number; system: number; sensitive: number; people: Set<string> }>();
+    for (const l of rows) {
+      const x = m.get(l.day) ?? { day: l.day, n: 0, staff: 0, store: 0, rider: 0, system: 0, sensitive: 0, people: new Set<string>() };
+      x.n++; if (l.kind === "staff") x.staff++; else if (l.kind === "store") x.store++; else if (l.kind === "rider") x.rider++; else if (l.kind === "system") x.system++;
+      if (l.sensitive) x.sensitive++; x.people.add(l.by); m.set(l.day, x);
+    }
+    return [...m.values()].map((x) => ({ ...x, people: x.people.size }));
+  }, [rows]);
+  const cols: Col<Act>[] = [
+    { key: "at", label: "Time", sort: (l) => l.at, csv: (l) => new Date(l.at).toISOString(), render: (l) => <span className="t-caption whitespace-nowrap text-muted">{stampOf(l.at)}</span> },
+    { key: "who", label: "Who", sort: (l) => l.name, render: (l) => <><p className="font-semibold">{l.name}</p><p className="t-micro text-muted">{l.role}</p></> },
+    { key: "kind", label: "Kind", sort: (l) => KIND[l.kind], render: (l) => <span className="t-caption">{KIND[l.kind]}</span> },
+    { key: "action", label: "Action", sort: (l) => l.label, render: (l) => <span className="flex flex-wrap items-center gap-1">{l.label}{l.sensitive && <Chip tone="amber">Review</Chip>}</span> },
+    { key: "group", label: "Area", sort: (l) => GROUP_NAME[l.group] ?? "Other", render: (l) => <span className="t-caption text-ink-2">{GROUP_NAME[l.group] ?? "Other"}</span> },
+    { key: "order", label: "Order", sort: (l) => l.orderId ?? null, render: (l) => (l.orderId ? <button type="button" className="font-semibold text-green-700 underline" onClick={() => open(l.orderId!)}>#{l.orderId}</button> : "–") },
+    { key: "parcel", label: "Parcel", sort: (l) => l.parcel ?? null, render: (l) => (l.parcel ? `P${l.parcel}` : "") },
+    { key: "amount", label: "Amount", sort: (l) => l.amount ?? null, render: (l) => (l.amount ? inr(l.amount) : "") },
+    { key: "detail", label: "Detail", sort: (l) => l.detail ?? "", render: (l) => <span className="text-ink-2">{l.detail ?? ""}</span> },
+  ];
+  const kinds = (["staff", "store", "rider", "review", "system"] as const).filter((k) => k === "staff" || base.some((l) => l.kind === k));
+  const hours = countBy(all, (l) => String(l.hour), (h) => `${h.padStart(2, "0")}:00 to ${String(Number(h) + 1).padStart(2, "0")}:00`).sort((a, b) => Number(a[0]) - Number(b[0]));
   return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-      <table className="w-full text-sm">
-        <thead className="bg-surface-2 text-left text-ink-2"><tr>{["Time", "Who", "Action", "Order", "Detail"].map((h) => <th key={h} className="t-caption px-3 py-2 font-bold">{h}</th>)}</tr></thead>
-        <tbody>
-          {items.map((l, i) => (
-            <tr key={i} className="border-t border-line align-top">
-              <td className="t-caption whitespace-nowrap px-3 py-2 text-muted">{clock(l.at)}</td>
-              <td className="px-3 py-2"><p className="font-semibold">{l.name}</p><p className="t-micro text-muted">{l.role}</p></td>
-              <td className="px-3 py-2 capitalize">{l.action.replace(/_/g, " ")}</td>
-              <td className="px-3 py-2">{l.orderId ? <button type="button" className="font-semibold text-green-700 underline" onClick={() => open(l.orderId!)}>#{l.orderId}</button> : "–"}{l.parcel ? ` · P${l.parcel}` : ""}</td>
-              <td className="px-3 py-2 text-ink-2">{l.detail ?? ""}</td>
-            </tr>
-          ))}
-          {items.length === 0 && <tr><td colSpan={5} className="t-caption px-3 py-8 text-center text-muted">No staff actions today yet.</td></tr>}
-        </tbody>
-      </table>
-      <p className="t-caption border-t border-line px-3 py-2 text-muted">Every staff action is recorded here and cannot be edited. Today and yesterday are shown.</p>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {!order && <Pills label="Period" value={period} set={setPeriod} options={[["1", "Today"], ["yesterday", "Yesterday"], ["2", "Today and yesterday"], ["7", "7 days"], ["30", "30 days"], ["custom", "Choose dates"]]} />}
+        {!order && period === "custom" && <span className="flex items-center gap-1.5 text-sm"><input type="date" className={`${field} h-8`} value={custom.from} max={custom.to} onChange={(e) => setCustom({ ...custom, from: e.target.value })} aria-label="From" />to<input type="date" className={`${field} h-8`} value={custom.to} min={custom.from} max={today} onChange={(e) => setCustom({ ...custom, to: e.target.value })} aria-label="To" /></span>}
+        <form className="ml-auto flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); setOrder(orderBox.trim().toUpperCase().replace(/^#/, "")); }}>
+          <input className={`${field} h-8 w-40`} placeholder="Order number" value={orderBox} onChange={(e) => setOrderBox(e.target.value)} aria-label="Order number for its whole history" />
+          <Button small tone="secondary" type="submit" disabled={!orderBox.trim()}>Whole order history</Button>
+          {order && <Button small tone="ghost" onClick={() => { setOrder(""); setOrderBox(""); }}>Back to dates</Button>}
+        </form>
+      </div>
+      {order && <p className="t-caption text-ink-2">Every line ever recorded for <b>#{order}</b>, from all dates.</p>}
+      <Err e={err} />
+      {!d ? <p className="t-caption text-muted">Loading…</p> : <>
+        {d.more > 0 && <p className="t-caption font-bold text-gold-ink">Showing the newest 20,000 lines; {d.more.toLocaleString("en-IN")} older ones are left out. Choose fewer days, or download the CSV.</p>}
+        <Tiles cols="lg:grid-cols-6" items={[
+          ["Actions", rows.length.toLocaleString("en-IN")],
+          ["People", new Set(rows.map((l) => l.by)).size],
+          ["Orders touched", new Set(rows.filter((l) => l.orderId).map((l) => l.orderId)).size],
+          ["By tower staff", rows.filter((l) => l.kind === "staff").length],
+          ["By pharmacies", rows.filter((l) => l.kind === "store").length],
+          ["By riders", rows.filter((l) => l.kind === "rider").length],
+          ["Automatic", rows.filter((l) => l.kind === "system").length],
+          ["To look over", rows.filter((l) => l.sensitive).length, rows.some((l) => l.sensitive)],
+          ["Phone numbers seen", rows.filter((l) => l.action === "reveal" || l.action === "reveal_phone").length],
+          ["Downloads and prints", rows.filter((l) => l.action === "export" || l.action === "printed").length],
+          ["Cancellations", rows.filter((l) => l.action === "cancel_order" || l.action === "cancel_parcel").length],
+          ["Money recorded", money ? inr(money) : "–"],
+        ]} />
+        <div className="space-y-2">
+          <Pills label="Done by" value={kind} set={setKind} options={[["all", "Everyone", base.length], ...kinds.map((k) => [k, KIND[k], base.filter((l) => l.kind === k).length] as [string, string, number])]} />
+          <FilterBar active={active} clear={clear}>
+            <Search value={q} set={setQ} placeholder="Name, action, order, detail" width="w-64" />
+            <Sel label="Person" all="Anyone" value={who} set={setWho} options={countBy(all, (l) => l.name)} />
+            <Sel label="Role" all="Any role" value={role} set={setRole} options={countBy(all, (l) => l.role)} />
+            <Sel label="Area" all="Any area" value={group} set={setGroup} options={countBy(all, (l) => l.group, (g) => GROUP_NAME[g] ?? "Other")} />
+            <Sel label="Action" all="Any action" value={action} set={setAction} options={countBy(all.filter((l) => !group || l.group === group), (l) => l.action, actionName)} />
+            <Sel label="Hour" all="Any hour" value={hour} set={setHour} options={hours} />
+            <Toggle on={onlyOrders} set={setOnlyOrders}>On an order</Toggle>
+            <Toggle on={onlySensitive} set={setOnlySensitive}>To look over</Toggle>
+            <Toggle on={onlyMoney} set={setOnlyMoney}>With an amount</Toggle>
+            <Toggle on={hideAuto} set={setHideAuto}>Hide automatic</Toggle>
+          </FilterBar>
+          <div className="flex flex-wrap items-center gap-2">
+            <Pills label="Show as" value={as} set={setAs} options={[["lines", "Every action"], ["people", "By person"], ["actions", "By action"], ["days", "By day"]]} />
+            {!order && <a className="t-caption ml-auto font-semibold text-green-700 underline" href={`/api/tower/activity?${range}&format=csv`}>Download CSV of the whole period (logged)</a>}
+          </div>
+        </div>
+        {as === "lines" && <DataTable rows={rows} cols={cols} rowKey={(l) => `${l.at}-${l.by}-${l.action}-${l.orderId ?? ""}-${l.detail ?? ""}`} initialSort={["at", "desc"]} noCsv rowClass={(l) => (l.sensitive ? "bg-gold-50/60" : "")} empty={all.length ? "No action matches these filters." : "No actions recorded in these dates."} />}
+        {as === "people" && <DataTable rows={people} noCsv rowKey={(p) => p.by} initialSort={["n", "desc"]} empty="Nobody matches." cols={[
+          { key: "name", label: "Who", sort: (p) => p.name, render: (p) => <button type="button" className="text-left font-semibold underline" onClick={() => { setWho(p.name); setAs("lines"); }}>{p.name}</button> },
+          { key: "role", label: "Role", sort: (p) => p.role, render: (p) => p.role },
+          { key: "kind", label: "Kind", sort: (p) => KIND[p.kind], render: (p) => KIND[p.kind] },
+          { key: "n", label: "Actions", sort: (p) => p.n, render: (p) => p.n },
+          { key: "orders", label: "Orders", sort: (p) => p.orders, render: (p) => p.orders },
+          { key: "sensitive", label: "To look over", sort: (p) => p.sensitive, render: (p) => (p.sensitive ? <Chip tone="amber">{p.sensitive}</Chip> : "0") },
+          { key: "money", label: "Money", sort: (p) => p.money, render: (p) => (p.money ? inr(p.money) : "") },
+          { key: "first", label: "First", sort: (p) => p.first, render: (p) => <span className="t-caption">{stampOf(p.first)}</span> },
+          { key: "last", label: "Last", sort: (p) => p.last, render: (p) => <span className="t-caption">{stampOf(p.last)}</span> },
+          { key: "top", label: "Mostly", render: (p) => <span className="t-caption text-ink-2">{p.top}</span> },
+        ]} />}
+        {as === "actions" && <DataTable rows={byAction} noCsv rowKey={(a) => a.action} initialSort={["n", "desc"]} empty="No action matches." cols={[
+          { key: "label", label: "Action", sort: (a) => a.label, render: (a) => <button type="button" className="text-left font-semibold underline" onClick={() => { setAction(a.action); setAs("lines"); }}>{a.label}</button> },
+          { key: "group", label: "Area", sort: (a) => GROUP_NAME[a.group] ?? "Other", render: (a) => GROUP_NAME[a.group] ?? "Other" },
+          { key: "n", label: "Times", sort: (a) => a.n, render: (a) => a.n },
+          { key: "people", label: "People", sort: (a) => a.people, render: (a) => <span title={a.names}>{a.people}</span> },
+          { key: "orders", label: "Orders", sort: (a) => a.orders, render: (a) => a.orders },
+          { key: "money", label: "Money", sort: (a) => a.money, render: (a) => (a.money ? inr(a.money) : "") },
+          { key: "last", label: "Last time", sort: (a) => a.last, render: (a) => <span className="t-caption">{stampOf(a.last)}</span> },
+          { key: "names", label: "Who", render: (a) => <span className="t-caption text-ink-2">{a.names}{a.people > 4 ? " …" : ""}</span> },
+        ]} />}
+        {as === "days" && <DataTable rows={byDay} noCsv rowKey={(x) => x.day} initialSort={["day", "desc"]} empty="No days." cols={[
+          { key: "day", label: "Day", sort: (x) => x.day, render: (x) => <b>{new Date(`${x.day}T12:00:00+05:30`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })}</b> },
+          { key: "n", label: "Actions", sort: (x) => x.n, render: (x) => x.n },
+          { key: "people", label: "People", sort: (x) => x.people, render: (x) => x.people },
+          { key: "staff", label: "Tower staff", sort: (x) => x.staff, render: (x) => x.staff },
+          { key: "store", label: "Pharmacies", sort: (x) => x.store, render: (x) => x.store },
+          { key: "rider", label: "Riders", sort: (x) => x.rider, render: (x) => x.rider },
+          { key: "system", label: "Automatic", sort: (x) => x.system, render: (x) => x.system },
+          { key: "sensitive", label: "To look over", sort: (x) => x.sensitive, render: (x) => x.sensitive },
+        ]} />}
+        <p className="t-caption text-muted">Every action by staff, pharmacies, riders and the system is recorded here and cannot be edited or deleted. Lines marked “Review” are ones a manager may want to look over: phone numbers seen, downloads, money, cancellations, overrides and settings. The download covers the whole period and is itself recorded.</p>
+      </>}
     </div>
   );
 }

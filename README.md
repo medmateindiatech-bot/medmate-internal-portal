@@ -50,6 +50,7 @@ The staff screen that watches every live order and lists only the ones that need
 - **Reports:** shift and weekly numbers, problems by type, staff actions, and an orders CSV.
 
 - **Shift handover:** today's figures and open problems by person and by kind; the lead writes the note, tags incidents (accident, theft, abuse, cold chain, short of riders, app down and more), can paste in the open-problems list, and the figures at that moment are saved with it. History for any dates with search, writer and tag filters, waiting/read status, sorting, and how long each took to be read.
+- **Activity log:** every action by staff, pharmacies, riders, prescription reviewers and the system, for today, yesterday, 7 or 30 days or any dates up to 92 days, or one order's whole history. Tiles (actions, people, orders touched, by kind, lines to look over, phone numbers seen, downloads, cancellations, money), search, filters by person, role, area, action and hour, toggles (on an order, to look over, with an amount, hide automatic), views by person, action and day, and a CSV download of the period that is itself logged.
 - **Compliance tab** (shift leads, city managers, support; not desk agents): H1 register with CSV, batch recall (which customers got a batch; full phone numbers for managers only, logged), cold-chain readings, customer privacy requests, data breach log with the 72-hour steps, rider concerns, and the rider welfare-fee report. Due dates come from Settings → Compliance and riders.
 
 ## Operations (Tier 2, all in the tower)

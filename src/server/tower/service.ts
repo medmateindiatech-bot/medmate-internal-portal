@@ -74,6 +74,16 @@ export async function activity(orderId?: string) {
   return (await fetchAll<LogLine>(keys.sort().reverse().slice(0, 400))).sort((a, b) => b.at - a.at);
 }
 
+/** Every activity line between two times (India days, at most 92), newest first, up to 20,000 lines; `more` counts the rest. */
+export async function activityRange(from: number, to: number) {
+  const days: string[] = [];
+  for (let t = from; t < to && days.length < 93; t += 864e5) days.push(dayKey(t));
+  if (!days.includes(dayKey(to - 1))) days.push(dayKey(to - 1));
+  const keys = (await Promise.all(days.map((d) => dbList("tower", `log:${d}:`)))).flat().sort().reverse();
+  const lines = (await dbGetMany<LogLine>("tower", keys)).map((x) => x.value).filter((l) => l.at >= from && l.at < to).sort((a, b) => b.at - a.at);
+  return { items: lines.slice(0, 20000), more: Math.max(0, lines.length - 20000) };
+}
+
 async function liveClaims(): Promise<Record<string, Claim>> {
   const keys = await dbList("tower", "claim:");
   const out: Record<string, Claim> = {};
