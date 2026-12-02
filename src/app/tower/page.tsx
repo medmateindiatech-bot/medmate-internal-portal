@@ -1,6 +1,5 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Wordmark } from "@/components/ui";
 import { OrderDrawer } from "./drawer";
@@ -13,11 +12,11 @@ import { Cases } from "./cases";
 import { Operations } from "./ops";
 import { Business } from "./business";
 import { RiderHub } from "./riderhub";
+import { MapTab } from "./partners-map";
 import { Customers, SupportChat } from "./customers";
 import { Returns } from "./returns";
 import { Activity, Board, Handover, Pharmacies, Queue } from "./views";
 
-const LiveMap = dynamic(() => import("./live-map"), { ssr: false, loading: () => <p className="t-caption text-muted">Loading map…</p> });
 
 /**
  * MedMate Order Control Tower (staff only). Watches every live order and lists only the ones that need a person.
@@ -186,7 +185,7 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
           <>
             {tab === "queue" && <Queue snap={snap} open={setOpenId} onDone={done} goTab={setTab} />}
             {tab === "board" && <Board snap={snap} open={setOpenId} />}
-            {tab === "map" && <LiveMap snap={snap} open={setOpenId} />}
+            {tab === "map" && <MapTab snap={snap} open={setOpenId} />}
             {tab === "pharmacies" && <Pharmacies snap={snap} onDone={done} />}
             {tab === "riders" && <RiderHub role={me.role} live={{ snap, open: setOpenId, onDone: done }} />}
             {tab === "handover" && <Handover snap={snap} onDone={done} />}

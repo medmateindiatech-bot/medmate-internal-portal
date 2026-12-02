@@ -1,7 +1,7 @@
 // Pharmacy business and rider pay rules. Run with: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { docProblems, payFor, promoSpend, ymdIST } from "../src/server/ops-math.ts";
+import { docProblems, localityOf, payFor, promoSpend, ymdIST } from "../src/server/ops-math.ts";
 
 const day = (d, h = 6) => Date.parse(`${d}T0${h}:00:00Z`); // 11:30 IST that day
 const o = (d, extra = {}) => ({ at: day(d), phId: "hf", stage: 3, ...extra });
@@ -39,4 +39,13 @@ test("rider pay: per trip, per km and the daily bonus", () => {
   ];
   assert.deepEqual(payFor(trips, { perTrip: 40, perKm: 0, dailyTarget: 0, dailyBonus: 0 }), { base: 160, distance: 0, bonusDays: 0, bonus: 0, total: 160 });
   assert.deepEqual(payFor(trips, { perTrip: 30, perKm: 5, dailyTarget: 3, dailyBonus: 100 }), { base: 120, distance: 35, bonusDays: 1, bonus: 100, total: 255 });
+});
+
+test("map areas: blocks, phases, stages and sectors count as one locality", () => {
+  assert.equal(localityOf("Jayanagar 4th Block"), "Jayanagar");
+  assert.equal(localityOf("JP Nagar 2nd Phase"), "JP Nagar");
+  assert.equal(localityOf("BTM Layout 2nd Stage"), "BTM Layout");
+  assert.equal(localityOf("HSR Layout Sector 2"), "HSR Layout");
+  assert.equal(localityOf("Indiranagar"), "Indiranagar");
+  assert.equal(localityOf("Block"), "Block");
 });

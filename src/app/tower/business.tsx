@@ -12,7 +12,7 @@ type Any = Record<string, any>; // eslint-disable-line @typescript-eslint/no-exp
 type Sub = "overview" | "stock" | "offers" | "promos" | "plans" | "leads";
 const SUBS: [Sub, string][] = [["overview", "Overview"], ["leads", "Sales and onboarding"], ["offers", "Offers"], ["promos", "Promotions"], ["plans", "Plans and bills"], ["stock", "Stock"]];
 
-function useBiz(q: string | null) {
+export function useBiz(q: string | null) {
   const [d, setD] = useState<Any | null>(null);
   const [err, setErr] = useState("");
   const load = useCallback(() => {
@@ -22,7 +22,7 @@ function useBiz(q: string | null) {
   useEffect(() => { load(); }, [load]);
   return { d, err, reload: load };
 }
-async function bizAct(body: Any) {
+export async function bizAct(body: Any) {
   const r = await fetch("/api/tower/biz", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
   const d = (await r?.json().catch(() => ({}))) ?? {};
   return { error: r?.ok ? null : String(d.error ?? "Could not save"), data: d as Any };

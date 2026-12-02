@@ -2,6 +2,7 @@ import { handle, HttpError, json, readJson } from "@/server/http";
 import { PHARMACIES, pharmacy, PRODUCTS } from "@/lib/data";
 import { addLead, billingSweep, businessCards, cancelSub, docProblems, endOffer, goLive, listBills, listLeads, listOffers, listPromos, markBill, promoSpend, promotedNow, saveOffer, savePromo, salesSummary, setPlan, setPromoStatus, STAGES, subOf, syncStores, updateLead } from "@/server/business";
 import { orderRows } from "@/server/user";
+import { listPlaces, mapPartners, savePlace, setPlaceStatus } from "@/server/places";
 import { logAction } from "@/server/tower/service";
 import { getSettings } from "@/server/tower/settings";
 import { requireStaff } from "@/server/tower/staff";
@@ -50,6 +51,9 @@ export const GET = handle(async (req) => {
     const leads = await listLeads();
     return json({ stages: STAGES.map(([k, name]) => ({ k, name })), summary: salesSummary(leads), plans: s.business.plans, items: leads.map((l) => ({ ...l, phone: undefined, phoneMasked: mask(l.phone), phoneFull: me.role === "support" ? undefined : l.phone, missing: docProblems(l.docs) })) });
   }
+  if (view === "map") {
+    return json({ partners: await mapPartners(), places: await listPlaces(), canEdit: me.role === "lead" || me.role === "manager", isManager: me.role === "manager" });
+  }
   throw new HttpError(400, "Unknown view");
 });
 
@@ -71,6 +75,8 @@ export const POST = handle(async (req) => {
     case "bill_mark": { await markBill(me, str("key", 60), b); await log("plan_bill", `Plan bill ${str("key", 60).slice(5)}: ${String(b.status)}`); return json({ ok: true }); }
     case "lead_add": { const l = await addLead(me, b); await log("lead", `New lead: ${l.shop}`); return json({ ok: true, id: l.id }); }
     case "lead_update": { const l = await updateLead(me, str("id", 30), b, s); if (typeof b.stage === "string") await log("lead", `${l.shop}: ${STAGES.find(([k]) => k === l.stage)?.[1]}`); return json({ ok: true }); }
+    case "place_save": { const p = await savePlace(me, b); await log("place", `${({ hospital: "Hospital", nursing_home: "Nursing home", clinic: "Doctor clinic" })[p.kind]} ${p.name} (${p.area}, ${({ crm: "Pharmacy CRM", erx: "e-prescription", both: "Pharmacy CRM and e-prescription", none: "no MedMate software yet" })[p.software]}) ${str("id", 30) ? "changed" : "onboarded"}`); return json({ ok: true, id: p.id }); }
+    case "place_status": { const p = await setPlaceStatus(me, str("id", 30), b.status); await log("place", `${p.name}: ${String(b.status) === "remove" ? "removed" : String(b.status)}`); return json({ ok: true }); }
     case "go_live": { const r = await goLive(me, str("id", 30)); await log("go_live", `${pharmacy(r.phId).name} is live (${r.phId})`); return json({ ok: true, ...r }); }
   }
   throw new HttpError(400, "Unknown action");

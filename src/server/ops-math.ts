@@ -111,3 +111,6 @@ export function payFor(trips: { day: string; km: number | null }[], rp: { perTri
   return { base, distance, bonusDays, bonus, total: base + distance + bonus };
 }
 
+
+/** Map areas: "Jayanagar 4th Block" → "Jayanagar", "HSR Layout Sector 2" → "HSR Layout". */
+export const localityOf = (area: string) => area.replace(/[\s,]+(\d+(st|nd|rd|th)\s+)?(block|phase|stage|sector)(\s+\d+)?\b.*$/i, "").trim() || area.trim();

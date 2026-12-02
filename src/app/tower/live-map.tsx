@@ -5,19 +5,29 @@ import "leaflet/dist/leaflet.css";
 import type { LayerGroup, Map as LMap } from "leaflet";
 import type { Snap } from "./kit";
 
+import { KIND_STYLE, SOFTWARE_LABEL, SOFTWARE_SHORT, type MapPartner } from "./map-kinds";
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+
 const box = (bg: string, fg: string, text: string, ring = "#fff") =>
   `<div style="position:absolute;transform:translate(-50%,-50%);min-width:30px;height:30px;padding:0 6px;border-radius:9px;background:${bg};color:${fg};display:flex;align-items:center;justify-content:center;font:700 12px var(--font-outfit),sans-serif;border:2px solid ${ring};box-shadow:0 2px 6px rgb(20 32 26 / .3);white-space:nowrap">${text}</div>`;
 const STAGE_COLOUR = ["#D9A648", "#2F7D52", "#1B3D29"];
 
 /**
- * S4 · Map. Pharmacies (white tiles), live orders at the customer's address (coloured by stage, red ring when
- * something is urgent) and riders at their last shared position. Click an order to open it.
+ * S4 · Map. Partners (pharmacies as white tiles, hospitals red "H", clinics purple "C"; faded when paused or closed
+ * today), live orders at the customer's address (coloured by stage, red ring when something is urgent) and riders at
+ * their last shared position. Click an order to open it, a partner for its details. While `onPick` is set, a click on
+ * the map reports that spot (to place a new hospital or clinic).
  */
-export default function LiveMap({ snap, open }: { snap: Snap; open: (id: string) => void }) {
+export default function LiveMap({ snap, open, partners, showLive = true, focus, onPick, pick }: {
+  snap: Snap; open: (id: string) => void; partners?: MapPartner[]; showLive?: boolean;
+  focus?: { id: string; n: number } | null; onPick?: ((lat: number, lng: number) => void) | null; pick?: { lat: number; lng: number } | null;
+}) {
   const el = useRef<HTMLDivElement>(null);
   const st = useRef<{ map?: LMap; layer?: LayerGroup; fitted?: boolean; L?: typeof import("leaflet") }>({});
   const openRef = useRef(open);
-  useEffect(() => { openRef.current = open; });
+  const pickRef = useRef(onPick);
+  const marks = useRef(new Map<string, import("leaflet").Marker>());
+  useEffect(() => { openRef.current = open; pickRef.current = onPick; });
 
   useEffect(() => {
     let dead = false;
@@ -27,6 +37,7 @@ export default function LiveMap({ snap, open }: { snap: Snap; open: (id: string)
       const map = L.map(el.current, { zoomControl: true, scrollWheelZoom: true }).setView([12.925, 77.61], 13);
       L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap contributors" }).addTo(map);
       st.current = { map, layer: L.layerGroup().addTo(map), L };
+      map.on("click", (e) => pickRef.current?.(e.latlng.lat, e.latlng.lng));
       draw();
     })();
     return () => { dead = true; st.current.map?.remove(); st.current = {}; };
@@ -41,12 +52,20 @@ export default function LiveMap({ snap, open }: { snap: Snap; open: (id: string)
     // Orders to the same address would sit exactly on top of each other: fan them out a little.
     const seen = new Map<string, number>();
     const spread = (lat: number, lng: number): [number, number] => { const k = `${lat.toFixed(4)},${lng.toFixed(4)}`; const i = seen.get(k) ?? 0; seen.set(k, i + 1); return i ? [lat + 0.0011 * Math.cos(i * 2.1), lng + 0.0014 * Math.sin(i * 2.1)] : [lat, lng]; };
-    for (const ph of snap.pharmacies) {
-      const closed = !!snap.closed[ph.id];
-      L.marker([ph.lat, ph.lng], { icon: icon(box(closed ? "#E5E7EB" : "#fff", "#1B3D29", ph.initials)), title: `${ph.name}${closed ? " (closed today)" : ""}` }).addTo(layer);
-      pts.push([ph.lat, ph.lng]);
+    marks.current.clear();
+    const list: MapPartner[] = partners ?? snap.pharmacies.map((ph) => ({ id: ph.id, kind: "pharmacy" as const, software: "none" as const, name: ph.name, area: ph.area, lat: ph.lat, lng: ph.lng, since: null, status: "active" as const, detail: "", initials: ph.initials }));
+    for (const p of list) {
+      const k = KIND_STYLE[p.kind];
+      const off = p.status === "paused" || (p.kind === "pharmacy" && !!snap.closed[p.id]);
+      const sw = SOFTWARE_SHORT[p.software] ? `<span style="font-weight:600;font-size:10px;opacity:.85;margin-left:3px">${SOFTWARE_SHORT[p.software]}</span>` : "";
+      const text = (p.kind === "pharmacy" ? esc(p.initials) : k.letter) + sw;
+      const m = L.marker([p.lat, p.lng], { icon: icon(`<div style="opacity:${off ? 0.45 : 1}">${box(k.bg, k.fg, text, p.kind === "pharmacy" ? "#1B3D29" : "#fff")}</div>`), title: `${p.name}${off ? (p.kind === "pharmacy" && snap.closed[p.id] ? " (closed today)" : " (paused)") : ""}`, zIndexOffset: p.kind === "pharmacy" ? 0 : 100 }).addTo(layer);
+      m.bindPopup(`<b>${esc(p.name)}</b>${p.sample ? " <i>(sample)</i>" : ""}<br>${k.label} · ${esc(p.area)}<br>MedMate software: <b>${SOFTWARE_LABEL[p.software]}</b>${p.address ? `<br>${esc(p.address)}` : ""}${p.detail ? `<br>${esc(p.detail)}` : ""}${p.since ? `<br>With MedMate since ${p.since}` : ""}${off ? `<br><b>${p.kind === "pharmacy" && snap.closed[p.id] ? "Closed today" : "Paused"}</b>` : ""}`);
+      marks.current.set(p.id, m);
+      pts.push([p.lat, p.lng]);
     }
-    for (const o of snap.orders) {
+    if (pick) L.circleMarker([pick.lat, pick.lng], { radius: 9, color: "#2563EB", weight: 3, fillOpacity: 0.3 }).addTo(layer);
+    for (const o of showLive ? snap.orders : []) {
       if (o.status === "cancelled" || o.stage >= 3) continue;
       const urgent = snap.problems.some((p) => p.orderId === o.id && p.level === "red");
       const a = o.address;
@@ -66,14 +85,25 @@ export default function LiveMap({ snap, open }: { snap: Snap; open: (id: string)
     }
     if (!st.current.fitted && pts.length) { map.fitBounds(L.latLngBounds(pts), { padding: [40, 40] }); st.current.fitted = true; }
   };
-  useEffect(draw, [snap]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(draw, [snap, partners, showLive, pick]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const m = focus && marks.current.get(focus.id);
+    if (!m || !st.current.map) return;
+    st.current.map.setView(m.getLatLng(), Math.max(st.current.map.getZoom(), 15));
+    m.openPopup();
+  }, [focus]);
 
   return (
     <div className="space-y-2">
-      <div ref={el} className="h-[calc(100dvh-230px)] min-h-[420px] w-full overflow-hidden rounded-2xl border border-line" />
+      {/* Leaflet adds its own classes to the map element, so anything that changes goes on this wrapper instead. */}
+      {/* isolate: Leaflet's panes use z-index 400+, which would otherwise slide over the tower's sticky header. */}
+      <div className={`isolate ${onPick ? "[&_.leaflet-grab]:!cursor-crosshair [&_.leaflet-interactive]:!cursor-crosshair" : ""}`}>
+        <div ref={el} className="h-[60dvh] min-h-[420px] w-full overflow-hidden rounded-2xl border border-line" />
+      </div>
       <p className="t-caption flex flex-wrap gap-4 text-muted">
-        <span><b className="text-gold-ink">■</b> Placed</span><span><b className="text-green">■</b> Packing</span><span><b className="text-forest">■</b> Out for delivery</span>
-        <span>Red ring: urgent problem</span><span>🛵 blue: rider live · grey: no location for 5+ min</span><span>White tiles: pharmacies</span>
+        <span>White tiles: pharmacies</span><span><b style={{ color: KIND_STYLE.hospital.bg }}>■ H</b> hospitals</span><span><b style={{ color: KIND_STYLE.nursing_home.bg }}>■ N</b> nursing homes</span><span><b style={{ color: KIND_STYLE.clinic.bg }}>■ C</b> doctor clinics</span><span>CRM · e-Rx · Both: MedMate software in use</span><span>Faded: paused or closed today</span>
+        {showLive && <><span><b className="text-gold-ink">■</b> Placed</span><span><b className="text-green">■</b> Packing</span><span><b className="text-forest">■</b> Out for delivery</span>
+        <span>Red ring: urgent problem</span><span>🛵 blue: rider live · grey: no location for 5+ min</span></>}
       </p>
     </div>
   );
