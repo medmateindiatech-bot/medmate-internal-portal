@@ -141,3 +141,12 @@ export function FilterBar({ children, active, clear }: { children: React.ReactNo
     </div>
   );
 }
+
+/** A row of summary tiles; a tile with warn set is gold. */
+export function Tiles({ items, cols = "lg:grid-cols-6" }: { items: [string, React.ReactNode, boolean?][]; cols?: string }) {
+  return (
+    <dl className={`grid grid-cols-2 gap-2 sm:grid-cols-4 ${cols}`}>
+      {items.map(([k, v, warn]) => <div key={k} className={`rounded-xl px-3 py-2 ${warn ? "bg-gold-100 ring-1 ring-gold" : "bg-surface ring-1 ring-line"}`}><dt className="t-caption text-muted">{k}</dt><dd className="text-lg font-bold">{v}</dd></div>)}
+    </dl>
+  );
+}

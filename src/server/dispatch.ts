@@ -87,7 +87,7 @@ export async function dispatchBoard() {
   const rows = await orderRows({ live: true });
   const docs = (await dbGetMany<RiderDoc>("riders", await dbKeys("riders"))).map((x) => x.value);
   const waiting = rows.map((r) => ({ ref: r.user_key, o: r.data as unknown as Ord })).filter(({ o }) => o.status !== "cancelled" && !o.parcels?.length && (o.stage ?? 0) === 1 && !o.rider)
-    .map(({ ref, o }) => ({ ref, id: o.id, at: o.at, pharmacy: pharmacy(o.phId ?? "").name, pay: o.pay, dispatch: o.dispatch ?? null, secondsLeft: o.dispatch && !o.dispatch.open ? Math.max(0, Math.round((o.dispatch.until - now) / 1000)) : null }));
+    .map(({ ref, o }) => ({ ref, id: o.id, at: o.at, packedAt: (o as { stageAt?: number[] }).stageAt?.[1] ?? null, total: Number((o as { total?: number }).total) || 0, speed: (o as { speed?: string }).speed ?? "standard", pharmacy: pharmacy(o.phId ?? "").name, pay: o.pay, dispatch: o.dispatch ?? null, secondsLeft: o.dispatch && !o.dispatch.open ? Math.max(0, Math.round((o.dispatch.until - now) / 1000)) : null }));
   const riders = docs.filter((d) => d.onDuty).map((d) => ({
     name: d.name, phone: d.phone.slice(-4), seenMinAgo: d.seen ? Math.round((now - d.seen) / 60000) : null, located: typeof d.lat === "number", suspended: !!d.suspended,
     trips: rows.filter((r) => { const o = r.data as unknown as Ord; return o.rider?.phone === d.phone && o.status !== "cancelled" && [1, 2].includes(o.stage ?? 0); }).map((r) => (r.data as unknown as Ord).id),

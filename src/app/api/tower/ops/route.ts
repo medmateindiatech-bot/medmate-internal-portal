@@ -96,7 +96,7 @@ export const GET = handle(async (req) => {
     if (!c) throw new HttpError(404, "Case not found");
     return json(await ruleCheck(c, Math.round(Number(q.get("amount")))));
   }
-  if (view === "outbox") return json({ items: (await outbox({ since: from, status: q.get("status") ?? undefined })).map((m) => ({ ...m, phone: mask(m.phone) })), channel: channel() });
+  if (view === "outbox") return json({ items: (await outbox({ since: from, status: q.get("status") ?? undefined, limit: 2000 })).filter((m) => m.at < to).map((m) => ({ ...m, phone: mask(m.phone) })), channel: channel() });
   if (view === "payments") { money(me); return json({ refunds: (await listRefunds({ since: from })).map((r) => ({ ...r, phone: mask(r.phone) })).filter((r) => r.at < to), money: await reconciliation(from, to) }); }
   if (view === "pharmacy_board") {
     // The Pharmacies tab: activity in the chosen period plus stock, papers, plan, promotion, dashboard and contact.
