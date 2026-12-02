@@ -108,6 +108,7 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
   const [userMenu, setUserMenu] = useState(false);
   const [theme, setTheme] = useState<"system" | "light" | "dark">("system");
   const seen = useRef<Set<string> | null>(null);
+  const seenEsc = useRef<Set<string> | null>(null);
 
   // The section, its filters and the open order live in the address (?tab=board&zone=z1&order=NM-1), so a link shows a
   // colleague the same screen and the browser's Back button works. The last section is also kept for this browser tab.
@@ -124,6 +125,7 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
     window.dispatchEvent(new Event(URL_EVENT));
     try { sessionStorage.setItem("tower-tab", t); } catch { /* ignore */ }
   }, []);
+  const showRef = useRef(show); showRef.current = show;
   const startView = (t: Tab) => { const d = viewsRef.current; const id = d?.defaults[t]; return id ? d!.items.find((v) => v.id === id) : undefined; };
   /** Going to a section opens it with the person's start view for it, if they picked one. */
   const setTab = useCallback((t: Tab) => show(t, startView(t)?.params ?? "", true), [show]);
@@ -176,8 +178,22 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
       try { const n = new Notification(`${fresh.length} new urgent problem${fresh.length === 1 ? "" : "s"}`, { body: fresh.slice(0, 3).map((p) => `${p.orderId ? `#${p.orderId}: ` : ""}${p.title}`).join("\n"), tag: "tower-urgent" }); n.onclick = () => { window.focus(); setTab("queue"); }; } catch { /* not allowed */ }
     }
     seen.current = new Set(reds.map((p) => p.id));
+    // Escalations reach the person whose step it is: shift leads when a problem goes to the shift lead, city managers
+    // when it goes to them. A rising three-tone sound (different from the new-problem tone), a message on screen and,
+    // in the background, a desktop alert.
+    const step = me.role === "lead" ? 1 : me.role === "manager" ? 2 : 0;
+    const ups = step ? d.problems.filter((p) => (p.esc?.level ?? 0) >= step) : [];
+    const newUps = seenEsc.current ? ups.filter((p) => !seenEsc.current!.has(`${p.id}:${p.esc!.level}`)) : [];
+    if (newUps.length) {
+      if (sound) beep(true);
+      setToast(`Escalated to you: ${newUps[0].title}${newUps.length > 1 ? ` and ${newUps.length - 1} more` : ""}`);
+      if (alerts && document.hidden && "Notification" in window && Notification.permission === "granted") {
+        try { const n = new Notification(`Escalated to you: ${newUps.length} urgent problem${newUps.length === 1 ? "" : "s"} nobody is working on`, { body: newUps.slice(0, 3).map((p) => `${p.orderId ? `#${p.orderId}: ` : ""}${p.title}`).join("\n"), tag: "tower-escalated", requireInteraction: true }); n.onclick = () => { window.focus(); showRef.current("queue", "f=esc", true); }; } catch { /* not allowed */ }
+      }
+    }
+    seenEsc.current = new Set(ups.map((p) => `${p.id}:${p.esc!.level}`));
     setSnap(d);
-  }, [onOut, sound, alerts, city, setTab]);
+  }, [onOut, sound, alerts, city, setTab, me.role]);
   useEffect(() => { void load(); }, [load]);
   useLiveUpdates(() => void load(), POLL_MS);
   // Clicks and typing keep the session open (a heartbeat at most once a minute). A screen left alone signs out after
@@ -249,8 +265,9 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
   ];
 
   // The numbers strip: each one opens the list behind it.
-  const kpis: { k: string; v: number | string; tone?: "red" | "amber"; to: Tab; hint: string }[] = s ? [
+  const kpis: { k: string; v: number | string; tone?: "red" | "amber"; to: Tab; params?: string; hint: string }[] = s ? [
     { k: "Urgent", v: s.red, tone: s.red ? "red" : undefined, to: "queue", hint: "Red problems: act now" },
+    { k: "Escalated", v: s.escalated, tone: s.escalated ? "red" : undefined, to: "queue", params: "f=esc", hint: snap?.escalation.on ? `Urgent problems nobody is working on: gone to the shift lead (${snap.escalation.leadMin}+ min) or city manager (${snap.escalation.managerMin}+ min)` : "Escalation is off in Settings" },
     { k: "Soon", v: s.amber, tone: s.amber ? "amber" : undefined, to: "queue", hint: "Amber problems: act before they turn red" },
     { k: "Late now", v: s.late, tone: s.late ? "red" : undefined, to: "board", hint: "Live orders past their promised time" },
     { k: "Live orders", v: s.live, to: "board", hint: "Placed, packing or out for delivery" },
@@ -269,7 +286,7 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
           {s && (
             <div className="flex flex-wrap gap-2 text-sm" role="list" aria-label="Right now">
               {kpis.map((x) => (
-                <button key={x.k} type="button" role="listitem" onClick={() => setTab(x.to)} title={`${x.hint}. Opens ${tabLabel(x.to)}.`}
+                <button key={x.k} type="button" role="listitem" onClick={() => (x.params ? show(x.to, x.params, true) : setTab(x.to))} title={`${x.hint}. Opens ${tabLabel(x.to)}.`}
                   className={`rounded-lg px-2.5 py-1 text-left transition hover:ring-2 hover:ring-gold/70 ${x.tone === "red" ? "bg-[#c2392d] text-white" : x.tone === "amber" ? "bg-gold text-[#1b3d29]" : "bg-white/10"}`}>
                   <span className="block text-[11px] leading-tight opacity-80">{x.k}</span><span className="block font-bold leading-tight tabular-nums">{x.v}</span>
                 </button>
@@ -325,6 +342,13 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
 
       <main className="flex-1 px-3 py-4 sm:px-5 [&_[data-q]]:scroll-mt-48" id="tower-main">
           {err && <p role="status" className={`t-caption mb-3 rounded-lg px-3 py-2 font-semibold ${stale ? "bg-gold-100 text-gold-ink" : "bg-red-bg text-red"}`}>{err}</p>}
+          {s && s.escalated > 0 && !(tab === "queue" && new URLSearchParams(typeof window === "undefined" ? "" : window.location.search).get("f") === "esc") && (
+            <div role="alert" className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-[#c2392d] px-4 py-2.5 text-sm text-white shadow-sh1">
+              <span className="font-bold">↑ {s.escalated} urgent problem{s.escalated === 1 ? "" : "s"} escalated</span>
+              <span className="opacity-90">{s.toManager ? `${s.toManager} reached the city manager. ` : ""}Nobody is working on {s.escalated === 1 ? "it" : "them"}; taking one stops its escalation.</span>
+              <button type="button" onClick={() => show("queue", "f=esc", true)} className="ml-auto rounded-lg bg-white px-3 py-1 text-[13px] font-semibold text-[#c2392d] hover:bg-white/90">Show {s.escalated === 1 ? "it" : "them"}</button>
+            </div>
+          )}
           {!snap ? <Skeleton /> : (
             <div key={`${tab}:${navKey}`}>
               <ViewsBar tab={tab} data={views} setData={setViews} apply={applyView} clear={() => show(tab, "", true)} toast={setToast} />
@@ -368,14 +392,14 @@ function Skeleton() {
   );
 }
 
-/** Two short tones. Browsers allow sound only after the page has been clicked once. */
-function beep() {
+/** Two short tones (new urgent problem), or three rising ones (escalated to you). Browsers allow sound only after the page has been clicked once. */
+function beep(up = false) {
   try {
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new Ctx();
-    [0, 0.22].forEach((t, i) => {
+    (up ? [0, 0.18, 0.36] : [0, 0.22]).forEach((t, i) => {
       const o = ctx.createOscillator(), g = ctx.createGain();
-      o.frequency.value = i ? 660 : 880; g.gain.value = 0.08;
+      o.frequency.value = up ? [660, 880, 1100][i] : i ? 660 : 880; g.gain.value = 0.08;
       o.connect(g); g.connect(ctx.destination);
       o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.16);
     });

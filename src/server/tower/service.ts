@@ -210,13 +210,16 @@ export async function snapshot(me: Staff, cityId?: string) {
   const { recordProblems } = await import("./reports");
   await recordProblems(problems, now);
   const [claims, closed, handovers] = await Promise.all([liveClaims(), closedToday(), recentHandovers(10)]);
+  const { escalations } = await import("./escalation");
+  const esc = await escalations(problems, (id) => !!claims[id], settings.escalation, now);
+  const withEsc = problems.map((p) => ({ ...p, esc: esc[p.id] ?? null }));
   const live = orders.filter((o) => o.status !== "cancelled" && o.stage < 3);
   const delivered = orders.filter((o) => o.stage === 3 && o.status !== "cancelled");
   const onTime = delivered.filter((o) => o.deadline === null || (o.stageAt[3] ?? 0) <= o.deadline).length;
   const riders = new Set(live.flatMap((o) => [o.rider?.phone, ...o.parcels.map((p) => p.rider?.phone)]).filter(Boolean));
   return {
     now, me: { ...me, roleName: ROLE_NAME[me.role], creditLimit: me.role === "support" ? 0 : settings.creditLimit[me.role], canAct: can(me, "act"), canCancel: can(me, "cancel"), canLead: can(me, "handover") },
-    orders: orders.sort((a, b) => a.at - b.at), problems, claims,
+    orders: orders.sort((a, b) => a.at - b.at), problems: withEsc, claims, escalation: settings.escalation,
     closed,
     handovers,
     city: { id: vis.city.id, name: vis.city.name }, cities: vis.cities.map((c) => ({ id: c.id, name: c.name })),
@@ -230,6 +233,7 @@ export async function snapshot(me: Staff, cityId?: string) {
       late: problems.filter((p) => p.rule === "late" && p.level === "red").length, ridersOut: riders.size,
       deliveredToday: delivered.length, onTimePct: delivered.length ? Math.round((onTime / delivered.length) * 100) : null,
       cancelledToday: orders.filter((o) => o.status === "cancelled").length,
+      escalated: Object.values(esc).filter((e) => e.level > 0).length, toManager: Object.values(esc).filter((e) => e.level === 2).length,
       needsPerson: live.length ? Math.round((new Set(problems.filter((p) => p.level !== "grey").map((p) => p.orderId)).size / live.length) * 100) : 0,
     },
   };

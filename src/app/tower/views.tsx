@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { actionName, ago, Button, Chip, clock, field, FIX, inr, LEVEL, post, promise, RULE_NAME, SPEED, STAGE, type LogLine, type Prob, type Snap, type TowerOrder } from "./kit";
+import { actionName, ago, Button, Chip, clock, EscChip, field, FIX, inr, LEVEL, post, promise, RULE_NAME, SPEED, STAGE, type LogLine, type Prob, type Snap, type TowerOrder } from "./kit";
 import { countBy, DataTable, FilterBar, Pills, Search, Sel, Tiles, Toggle, textMatch, useUrlState, type Col } from "./grid";
 import { Err, iso, useOps } from "./ops";
 
@@ -9,7 +9,7 @@ type Open = (id: string) => void;
 type Done = (msg: string) => void;
 
 // ------------------------------------------------------------------ S1 · Exceptions queue
-type QFilter = "all" | "unclaimed" | "mine" | "red";
+type QFilter = "all" | "unclaimed" | "mine" | "red" | "esc";
 type QSort = "urgent" | "oldest" | "newest" | "pharmacy" | "type" | "late";
 const LEVEL_RANK = { red: 0, amber: 1, grey: 2 } as const;
 export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; onDone: Done; goTab?: (t: "pharmacies" | "riders") => void }) {
@@ -51,9 +51,9 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
     if (waiting && snap.now - p.since < 15 * 60000) return false;
     return textMatch(q, p.orderId, p.title, RULE_NAME[p.rule], o?.phName, o?.address?.label, o?.address?.pin, o?.rider?.name, o?.name, claimName(p));
   });
-  const pill = (k: QFilter, p: Prob) => (k === "unclaimed" ? !snap.claims[p.id] : k === "mine" ? snap.claims[p.id]?.by === snap.me.id : k === "red" ? p.level === "red" : true);
+  const pill = (k: QFilter, p: Prob) => (k === "unclaimed" ? !snap.claims[p.id] : k === "mine" ? snap.claims[p.id]?.by === snap.me.id : k === "red" ? p.level === "red" : k === "esc" ? (p.esc?.level ?? 0) > 0 : true);
   const order: Record<QSort, (a: Prob, b: Prob) => number> = {
-    urgent: (a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level] || a.since - b.since,
+    urgent: (a, b) => (b.esc?.level ?? 0) - (a.esc?.level ?? 0) || LEVEL_RANK[a.level] - LEVEL_RANK[b.level] || a.since - b.since,
     oldest: (a, b) => a.since - b.since,
     newest: (a, b) => b.since - a.since,
     pharmacy: (a, b) => phOf(a).localeCompare(phOf(b)) || a.since - b.since,
@@ -72,6 +72,7 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
   const go = (p: Prob) => (p.target ? goTab?.(p.target.kind === "store" ? "pharmacies" : "riders") : open(p.orderId));
   const tcols: Col<Prob>[] = [
     { key: "level", label: "Urgency", sort: (p) => LEVEL_RANK[p.level], csv: (p) => LEVEL[p.level].label, render: (p) => <span className="flex items-center gap-1.5"><span className={`size-2.5 rounded-full ${LEVEL[p.level].dot}`} /><Chip tone={p.level === "red" ? "red" : p.level === "amber" ? "amber" : "plain"}>{p.code}</Chip></span> },
+    { key: "esc", label: "Escalation", sort: (p) => (p.esc?.level ? -p.esc.level : p.esc?.next ?? null), csv: (p) => (p.esc?.level === 2 ? "City manager" : p.esc?.level === 1 ? "Shift lead" : ""), render: (p) => <EscChip p={p} now={snap.now} /> },
     { key: "title", label: "Problem", sort: (p) => p.title, render: (p) => <button type="button" className="text-left font-semibold underline" onClick={() => go(p)}>{p.title}</button> },
     { key: "type", label: "Type", sort: (p) => RULE_NAME[p.rule] ?? p.rule, render: (p) => <span className="t-caption">{RULE_NAME[p.rule] ?? p.rule}</span> },
     { key: "order", label: "Order", sort: (p) => p.orderId || null, render: (p) => (p.orderId ? `#${p.orderId}` : <span className="t-caption">{p.target?.kind === "store" ? "Pharmacy" : "Rider"}</span>) },
@@ -103,10 +104,14 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
     return () => window.removeEventListener("keydown", k);
   }, []);
   useEffect(() => { if (cur >= 0) document.querySelector(`[data-q="${cur}"]`)?.scrollIntoView({ block: "nearest" }); }, [cur]);
+  const escN = openP.filter((p) => (p.esc?.level ?? 0) > 0).length;
+  const soonN = openP.filter((p) => p.esc && p.esc.next !== null && !snap.claims[p.id] && p.esc.next - snap.now <= 2 * 60000).length;
   return (
     <div className="space-y-3">
-      <Tiles cols="lg:grid-cols-6" items={[
+      <Tiles cols="lg:grid-cols-7" items={[
         ["Open problems", openP.length], ["Urgent", openP.filter((p) => p.level === "red").length, openP.some((p) => p.level === "red")],
+        { label: "Escalated", value: escN, bad: escN > 0, active: f === "esc", onClick: () => setF(f === "esc" ? "all" : "esc"), hint: snap.escalation.on ? `Urgent and nobody working on it: shift lead after ${snap.escalation.leadMin} min, city manager after ${snap.escalation.managerMin} min. Click to show them.` : "Escalation is off in Settings" },
+        { label: "Going up within 2 min", value: soonN, warn: soonN > 0, hint: "Urgent problems nobody has taken that will go to the shift lead or city manager in the next 2 minutes" },
         ["Nobody has taken", openP.filter((p) => !snap.claims[p.id]).length, openP.some((p) => !snap.claims[p.id] && p.level === "red")], ["Yours", openP.filter((p) => snap.claims[p.id]?.by === snap.me.id).length],
         ["Waiting 15+ min", openP.filter((p) => snap.now - p.since > 15 * 60000).length, openP.some((p) => snap.now - p.since > 15 * 60000)], ["Longest wait", oldest ? ago(oldest) : "–"],
         ["Orders affected", orderIds.size], ["Late orders among them", [...orderIds].filter((id) => { const o = byId.get(id); return o && promise(o, snap.now).late; }).length],
@@ -117,7 +122,7 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
       <Pills label="View" value={view} set={setView} options={[["open", "Open now", list.length], ["table", "Table", list.length], ["history", "History"]]} />
       {view === "history" ? <ProblemHistory snap={snap} open={open} /> : <>
       <div className="flex flex-wrap items-center gap-2">
-        <Pills<QFilter> label="Show" value={f} set={setF} options={(["all", "unclaimed", "mine", "red"] as QFilter[]).map((k) => [k, { all: "All", unclaimed: "Unclaimed", mine: "Mine", red: "Urgent only" }[k], filtered.filter((p) => pill(k, p)).length])} />
+        <Pills<QFilter> label="Show" value={f} set={setF} options={(["all", "unclaimed", "mine", "red", "esc"] as QFilter[]).map((k) => [k, { all: "All", unclaimed: "Unclaimed", mine: "Mine", red: "Urgent only", esc: "Escalated" }[k], filtered.filter((p) => pill(k, p)).length])} />
         <label className="t-caption ml-auto flex items-center gap-2 text-ink-2"><input type="checkbox" checked={showGrey} onChange={(e) => setShowGrey(e.target.checked)} /> Show {grey} being watched</label>
       </div>
       <FilterBar active={active} clear={clear}>
@@ -162,6 +167,7 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="t-title">{p.title}</span>
                     <Chip tone={p.level === "red" ? "red" : p.level === "amber" ? "amber" : "plain"}>{p.code}</Chip>
+                    <EscChip p={p} now={snap.now} />
                     <span className="t-micro text-muted">{RULE_NAME[p.rule] ?? p.rule}</span>
                   </div>
                   {p.target ? <p className="t-caption mt-0.5 text-muted">{p.target.kind === "store" ? "Pharmacy" : "Rider"}</p> : (

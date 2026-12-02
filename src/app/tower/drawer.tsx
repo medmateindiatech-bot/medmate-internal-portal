@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Icon } from "@/components/ui";
-import { ago, Button, CANCEL_REASONS, Chip, clock, CREDIT_REASONS, DELAY_REASONS, field, FIX, inr, LEVEL, post, promise, SPEED, STAGE, type LogLine, type Prob, type Snap, type TowerOrder } from "./kit";
+import { ago, Button, CANCEL_REASONS, Chip, clock, CREDIT_REASONS, DELAY_REASONS, EscChip, field, FIX, inr, LEVEL, post, promise, SPEED, STAGE, type LogLine, type Prob, type Snap, type TowerOrder } from "./kit";
 
 type Me = Snap["me"];
 type Done = (msg: string) => void;
@@ -61,6 +61,7 @@ export function OrderDrawer({ o, problems, me, now, claims, approvals = [], onCl
                   <div className="flex items-center gap-2">
                     <span className={`size-2 rounded-full ${LEVEL[x.level].dot}`} />
                     <p className="t-title flex-1">{x.title}</p>
+                    <EscChip p={x} now={now} />
                     <span className="t-micro opacity-70">{x.code}</span>
                   </div>
                   <p className="t-caption mt-1 opacity-90">Try: {FIX[x.rule]}</p>

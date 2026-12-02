@@ -53,6 +53,13 @@ export type Settings = {
    * Rain: minutes added to every promised time while a lead has it switched on. Cases: hours to resolve a customer
    * complaint; refunds up to `autoRefundUpTo` are approved by rule (first claim in 30 days, not flagged).
    */
+  /**
+   * Escalation (like an on-call tool's "not acknowledged" timer): an urgent problem nobody has taken goes to the shift
+   * leads after `leadMin` minutes of being urgent, and to the city managers after `managerMin`. Taking it (a claim)
+   * stops the clock; a claim lapses after 5 minutes unless renewed. "Soon" problems never escalate. A rider SOS goes to
+   * the shift leads at once when `sosAtOnce` is on.
+   */
+  escalation: { on: boolean; leadMin: number; managerMin: number; sosAtOnce: boolean };
   ops: { autoDispatch: boolean; offerSec: number; tries: number; groupKm: number; maxActive: number; rain: boolean; rainExtraMin: number; caseHours: number; autoRefundUpTo: number; commissionPct: number; farDeliveryM: number };
   updatedAt?: number;
   updatedBy?: string;
@@ -85,6 +92,7 @@ export const DEFAULT_SETTINGS: Settings = {
     ],
     trialDays: 30, promoMinCpo: 10, promoMaxBoost: 10, chatReplyMin: 5,
   },
+  escalation: { on: true, leadMin: 5, managerMin: 15, sosAtOnce: true },
   ops: { autoDispatch: true, offerSec: 45, tries: 3, groupKm: 2, maxActive: 2, rain: false, rainExtraMin: 10, caseHours: 24, autoRefundUpTo: 200, commissionPct: 12, farDeliveryM: 300 },
 };
 
@@ -98,6 +106,7 @@ export async function getSettings(): Promise<Settings> {
     compliance: { ...DEFAULT_SETTINGS.compliance, ...(s?.compliance ?? {}) },
     riderPay: { ...DEFAULT_SETTINGS.riderPay, ...(s?.riderPay ?? {}) },
     business: { ...DEFAULT_SETTINGS.business, ...(s?.business ?? {}), plans: PLAN_IDS.map((id) => ({ ...DEFAULT_SETTINGS.business.plans.find((p) => p.id === id)!, ...((s?.business?.plans ?? []).find((p) => p.id === id) ?? {}) })) },
+    escalation: { ...DEFAULT_SETTINGS.escalation, ...(s?.escalation ?? {}) },
     ops: { ...DEFAULT_SETTINGS.ops, ...(s?.ops ?? {}) },
   };
 }
@@ -178,7 +187,10 @@ export async function saveSettings(by: Staff, input: unknown): Promise<Settings 
     autoRefundUpTo: num(o.autoRefundUpTo, 0, 2000, "Refunds approved by rule up to"), commissionPct: num(o.commissionPct, 0, 40, "Pharmacy commission (%)"),
     farDeliveryM: num(o.farDeliveryM, 50, 5000, "Distance that flags a delivery as far from the address (m)"),
   };
-  const next: Settings = { timers, creditLimit, approvals, riderCashLimit, cities, scopes, dashboardStores, compliance, riderPay, business, ops, updatedAt: Date.now(), updatedBy: by.name };
+  const e = { ...cur.escalation, ...(b.escalation ?? {}) };
+  const escalation = { on: e.on === true, sosAtOnce: e.sosAtOnce === true, leadMin: num(e.leadMin, 1, 60, "Minutes before an urgent problem goes to the shift lead"), managerMin: num(e.managerMin, 2, 240, "Minutes before an urgent problem goes to the city manager") };
+  if (escalation.managerMin <= escalation.leadMin) throw new HttpError(400, "The city manager step must come after the shift lead step");
+  const next: Settings = { timers, creditLimit, approvals, riderCashLimit, cities, scopes, dashboardStores, compliance, riderPay, business, escalation, ops, updatedAt: Date.now(), updatedBy: by.name };
   const changes = settingsChanges(cur, next, settingNames());
   if (!changes.length) return Object.assign(cur, { changes }); // nothing to save (the Settings screen says so)
   await dbSet("tower", "settings", next);
