@@ -2,14 +2,12 @@ import { randomBytes } from "crypto";
 import { dbGet, dbGetMany, dbList, dbSet, keyOf } from "./db";
 import { HttpError } from "./http";
 import { notify } from "./notify";
-import { loadUser } from "./user";
 import type { Staff } from "./tower/staff";
 
 /**
- * Support chat between a signed-in customer and MedMate staff. The customer writes from Help → Chat with us; the
- * tower's Support chat inbox shows every conversation, longest-waiting first. The first message of a conversation gets
- * an automatic reply. When staff answer and the customer has not looked at the chat for two minutes, they also get a
- * WhatsApp/SMS nudge. Staff are shown to the customer by first name only.
+ * Support chat inbox in the tower: every conversation, longest-waiting first, with replies, quick replies, closing and
+ * "open a case". Conversations are stored as chats/t:<phone>. The customer side is not built: the inbox fills once
+ * the customer app is connected to it. When staff reply, the customer also gets a WhatsApp/SMS nudge.
  */
 export type ChatMsg = { id: string; at: number; from: "customer" | "staff" | "auto"; by?: string; text: string; orderId?: string };
 export type Thread = { phone: string; name: string; status: "waiting" | "answered" | "closed"; assigned?: string; startedAt: number; lastAt: number; waitingSince?: number; seenByCustomer?: number; msgs: ChatMsg[]; caseId?: string };
@@ -17,7 +15,6 @@ export type Thread = { phone: string; name: string; status: "waiting" | "answere
 const clip = (v: unknown, n: number) => (typeof v === "string" ? v.trim().slice(0, n) : "");
 const mid = () => `${Date.now().toString(36)}${randomBytes(2).toString("hex")}`;
 const KEY = (phone: string) => `t:${phone}`;
-const first = (name?: string) => (name ?? "").split(" ")[0] || "MedMate";
 
 export const QUICK_REPLIES = [
   "Thanks for waiting. Let me check your order now.",
@@ -27,27 +24,6 @@ export const QUICK_REPLIES = [
   "Your refund is approved. MedMate Money is added at once; UPI and bank refunds take up to 5 working days.",
   "Is there anything else I can help with?",
 ];
-
-/** What the customer sees: their own conversation, staff by first name. Reading marks it seen. */
-export async function myThread(phone: string) {
-  const t = await dbGet<Thread>("chats", KEY(phone));
-  if (!t) return { status: null, msgs: [] };
-  await dbSet("chats", KEY(phone), { ...t, seenByCustomer: Date.now() });
-  return { status: t.status, msgs: t.msgs.map(({ by, ...m }) => ({ ...m, by: m.from === "staff" ? first(by) : undefined })) };
-}
-export async function customerSays(phone: string, text: unknown, orderId: unknown) {
-  const t0 = clip(text, 1000);
-  if (t0.length < 1) throw new HttpError(400, "Write a message");
-  const now = Date.now();
-  const cur = await dbGet<Thread>("chats", KEY(phone));
-  const u = await loadUser(phone);
-  const name = ((u?.data as { profile?: { name?: string } } | undefined)?.profile?.name) || "Customer";
-  const fresh = !cur || cur.status === "closed";
-  const msgs = [...(cur?.msgs ?? []), { id: mid(), at: now, from: "customer" as const, text: t0, orderId: clip(orderId, 24) || undefined }];
-  if (fresh) msgs.push({ id: mid(), at: now + 1, from: "auto", text: "Thanks for writing to MedMate. Someone from our team will reply here in a few minutes (8 am to 11 pm). For a medical emergency, call 112." });
-  const t: Thread = { phone, name, status: "waiting", assigned: fresh ? undefined : cur?.assigned, startedAt: fresh ? now : cur!.startedAt, lastAt: now, waitingSince: cur?.status === "waiting" && cur.waitingSince ? cur.waitingSince : now, seenByCustomer: now, msgs: msgs.slice(-300), caseId: fresh ? undefined : cur?.caseId };
-  await dbSet("chats", KEY(phone), t);
-}
 
 // ------------------------------------------------------------------ tower
 const mask = (p: string) => "••••••" + p.slice(-4);
@@ -74,7 +50,7 @@ export async function staffSays(s: Staff, key: string, text: unknown) {
   if (body.length < 1) throw new HttpError(400, "Write a reply");
   const now = Date.now();
   await dbSet("chats", KEY(t.phone), { ...t, status: "answered", assigned: t.assigned ?? s.name, lastAt: now, waitingSince: undefined, msgs: [...t.msgs, { id: mid(), at: now, from: "staff" as const, by: s.name, text: body }].slice(-300) } satisfies Thread);
-  if (!t.seenByCustomer || now - t.seenByCustomer > 2 * 60_000) await notify(t.phone, `MedMate support replied to your chat: "${body.slice(0, 120)}${body.length > 120 ? "…" : ""}" Open the MedMate app → Help to reply.`, "chat", undefined, s.name).catch(() => {});
+  if (!t.seenByCustomer || now - t.seenByCustomer > 2 * 60_000) await notify(t.phone, `MedMate support: ${body.slice(0, 300)}`, "chat", undefined, s.name).catch(() => {});
 }
 export async function setThread(s: Staff, key: string, b: { assign?: unknown; close?: unknown; caseId?: unknown }) {
   if (s.role === "support") throw new HttpError(403, "Support is view only");

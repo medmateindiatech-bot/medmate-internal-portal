@@ -76,7 +76,7 @@ export function SupportChat({ role, toCustomer }: { role: string; toCustomer: (k
   return (
     <div className="grid gap-4 lg:grid-cols-[380px_1fr]">
       <Box title="Conversations" right={<select className={`${field} h-8`} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Show"><option value="">All</option><option value="waiting">Waiting for us</option><option value="answered">Answered</option><option value="closed">Closed</option></select>}
-        note={d ? `Customers write from Help → Chat with us. Waiting longer than ${d.replyMin} minutes turns red.` : undefined}>
+        note={d ? `Conversations appear here once the customer app's chat is connected; that part is not built yet. Waiting longer than ${d.replyMin} minutes turns red.` : undefined}>
         <Err e={err} />
         {d && (d.items.length === 0 ? <p className="t-caption text-muted">No conversations.</p> : <ul className="divide-y divide-line">{d.items.map((t: Any) => {
           const wait = t.waitingSince ? Math.round((now - t.waitingSince) / 60000) : null;
@@ -118,7 +118,7 @@ function Thread({ k, role, quick, toCustomer }: { k: string; role: string; quick
       <Err e={e} />
       {can && d.status !== "closed" && <>
         <div className="mb-2 flex flex-wrap gap-1.5">{quick.map((q) => <button key={q} type="button" className="rounded-lg bg-surface-2 px-2 py-1 text-xs hover:bg-mint-50" onClick={() => setText(q)}>{q.slice(0, 48)}{q.length > 48 ? "…" : ""}</button>)}</div>
-        <form className="flex gap-2" onSubmit={(ev) => { ev.preventDefault(); if (text.trim()) void send(text); }}><textarea className={`${field} h-16 flex-1 py-2`} placeholder="Reply (the customer sees your first name)" value={text} onChange={(ev) => setText(ev.target.value.slice(0, 1000))} aria-label="Reply" /><Button type="submit" disabled={!text.trim()}>Send</Button></form>
+        <form className="flex gap-2" onSubmit={(ev) => { ev.preventDefault(); if (text.trim()) void send(text); }}><textarea className={`${field} h-16 flex-1 py-2`} placeholder="Reply" value={text} onChange={(ev) => setText(ev.target.value.slice(0, 1000))} aria-label="Reply" /><Button type="submit" disabled={!text.trim()}>Send</Button></form>
         {!d.caseId && <div className="mt-3 flex flex-wrap items-center gap-2"><span className="t-caption text-ink-2">A complaint about an order?</span><select className={`${field} h-8`} value={kind} onChange={(ev) => setKind(ev.target.value)} aria-label="Complaint kind"><option value="">Choose…</option>{[["wrong", "Wrong item"], ["missing", "Missing item"], ["damaged", "Damaged or opened pack"], ["overcharged", "Charged too much"], ["late", "Very late"], ["rude", "Rude rider or pharmacy"], ["other", "Something else"]].map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>
           <Button small tone="secondary" disabled={!kind} onClick={async () => { const orderId = [...d.msgs].reverse().find((m: Any) => m.orderId)?.orderId; const r = await peopleAct({ action: "chat_case", key: k, kind, orderId }); setE(r.error ?? ""); if (!r.error) reload(); }}>Open a case from this chat</Button></div>}
       </>}

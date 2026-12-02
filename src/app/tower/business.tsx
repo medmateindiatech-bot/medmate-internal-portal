@@ -81,7 +81,7 @@ function Offers({ role }: { role: string }) {
   const items = d.items.filter((o: Any) => showEnded || o.live || (!o.ended && o.from > d.today));
   return (
     <div className="space-y-4">
-      {can && <Box title="New offer" note="Offers show in the customer app at once and are worked out on the bill. Prescription medicines never carry offers. An offer MedMate pays for needs a city manager.">
+      {can && <Box title="New offer" note="Offers are recorded here for each pharmacy, with who pays and when they run. They are not shown in the customer app yet. Prescription medicines never carry offers. An offer MedMate pays for needs a city manager.">
         <div className="grid gap-3 sm:grid-cols-4">
           <L label="Pharmacy"><PhSelect list={d.pharmacies} value={f.ph} set={(v) => setF({ ...f, ph: v })} /></L>
           <L label="Kind"><select className={field} value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}><option value="pct">% off all health products</option><option value="item">₹ off one product</option></select></L>
@@ -95,7 +95,7 @@ function Offers({ role }: { role: string }) {
           <L label="Note (optional)"><input className={field} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></L>
         </div>
         {f.kind === "item" && d.found.length > 0 && !f.productId && <div className="mt-2 flex flex-wrap gap-1.5">{d.found.map((p: Any) => <button key={p.id} type="button" className="rounded-lg bg-surface-2 px-2 py-1 text-sm hover:bg-mint-50" onClick={() => { setF({ ...f, productId: p.id, productName: p.name }); setQ(""); }}>{p.name} · {inr(p.price)}</button>)}</div>}
-        <div className="mt-3 flex items-center gap-2"><Button disabled={!f.ph || (f.kind === "item" && (!f.productId || !f.off))} onClick={async () => { const r = await bizAct({ action: "offer_save", ...f, pct: Number(f.pct), off: Number(f.off) }); setMsg(r.error ?? "Offer saved: customers see it now"); if (!r.error) { setF({ ...f, productId: "", productName: "", off: "" }); reload(); } }}>Save offer</Button><Err e={msg.startsWith("Offer saved") ? "" : msg} />{msg.startsWith("Offer saved") && <span className="t-caption text-green-700">{msg}</span>}</div>
+        <div className="mt-3 flex items-center gap-2"><Button disabled={!f.ph || (f.kind === "item" && (!f.productId || !f.off))} onClick={async () => { const r = await bizAct({ action: "offer_save", ...f, pct: Number(f.pct), off: Number(f.off) }); setMsg(r.error ?? "Offer saved"); if (!r.error) { setF({ ...f, productId: "", productName: "", off: "" }); reload(); } }}>Save offer</Button><Err e={msg.startsWith("Offer saved") ? "" : msg} />{msg.startsWith("Offer saved") && <span className="t-caption text-green-700">{msg}</span>}</div>
       </Box>}
       <Box title="Offers" right={<label className="t-caption flex items-center gap-1.5"><input type="checkbox" checked={showEnded} onChange={(e) => setShowEnded(e.target.checked)} /> Show ended</label>}>
         {items.length === 0 ? <p className="t-caption text-muted">No offers running.</p> : <Table head={["Pharmacy", "Offer", "Dates", "Paid by", "Set by", "Status", ""]} rows={items.map((o: Any) => [o.pharmacy, o.kind === "pct" ? `${o.pct}% off health products` : `₹${o.off} off ${o.product}`, `${o.from} to ${o.to}`, o.fundedBy === "medmate" ? "MedMate" : "Pharmacy", o.by,
@@ -117,9 +117,9 @@ function Promos({ role }: { role: string }) {
     <div className="space-y-4">
       <Box title="How a pharmacy gets more orders" note="">
         <ul className="t-caption list-disc space-y-1 pl-5 text-ink-2">
-          <li>A promoted pharmacy is shown first in the pharmacy list and marked <b>Promoted</b>, so customers know it is paid placement.</li>
-          <li>When a customer's basket can go to several pharmacies, a promoted one is recommended over one that is up to {inr(d.maxBoost)} cheaper (Settings). It never wins over a pharmacy that has more of the basket.</li>
-          <li>The pharmacy pays per delivered order it led while promoted, up to its daily budget. When the day's budget is used, the promotion rests until tomorrow. Spend is taken from its monthly payout; the Pro plan includes free promotion credit.</li>
+          <li>A promotion is the pharmacy's paid booking with MedMate: a charge per delivered order and a daily budget, recorded here.</li>
+          <li>The pharmacy pays per delivered order it handled while promoted, up to its daily budget. When the day's budget is used, the promotion rests until tomorrow. Spend is taken from its monthly payout; the Pro plan includes free promotion credit.</li>
+          <li>Promotions are not shown in the customer app yet, so they do not yet change which pharmacy customers see first. The boost limit of {inr(d.maxBoost)} (Settings) is kept ready for when they are.</li>
           <li>Medicines are never advertised: the pharmacy is promoted, not a prescription product.</li>
           <li>Other ways to more orders: better offers (Offers), fewer missed and short orders (Overview), a faster hand-over (Operations → Delivery times).</li>
         </ul>
@@ -187,7 +187,7 @@ function Leads({ role }: { role: string }) {
   return (
     <div className="space-y-4">
       <Box title="Pipeline" right={can ? <Button small onClick={() => setAdd(add ? null : { shop: "", phone: "", area: "", source: "sales" })}>{add ? "Close" : "Add a lead"}</Button> : null}
-        note="Every pharmacy from first call to live. Sign-ups from the 'Partner with us' page arrive here by themselves and get a message that we'll call. A lead can't pass 'Documents checked' until the licence, GSTIN, pharmacist and bank account check out; a city manager makes it live, which creates the pharmacy in the app, its dashboard login and a free-trial plan.">
+        note="Every pharmacy from first call to live. Sign-ups from the 'Partner with us' page arrive here by themselves and get a message that we'll call. A lead can't pass 'Documents checked' until the licence, GSTIN, pharmacist and bank account check out; a city manager makes it live, which records it as a partner pharmacy in the tower and starts its free-trial plan. Its dashboard login and its place in the customer app are set up separately.">
         <div className="mb-3 flex flex-wrap gap-2 text-sm">
           {d.summary.stages.map((s: Any) => <button key={s.k} type="button" onClick={() => setStage(s.k)} className={`rounded-lg px-3 py-1.5 ${stage === s.k ? "bg-forest text-white" : "bg-surface-2"}`}>{s.name} <b>{s.n}</b></button>)}
           <button type="button" onClick={() => setStage("open")} className={`rounded-lg px-3 py-1.5 ${stage === "open" ? "bg-forest text-white" : "bg-surface-2"}`}>All open</button>
@@ -217,7 +217,7 @@ function LeadCard({ l, d, role, done }: { l: Any; d: Any; role: string; done: ()
   const [note, setNote] = useState("");
   const [lost, setLost] = useState("");
   const [e, setE] = useState("");
-  const [pin, setPin] = useState<Any | null>(null);
+  const [live, setLive] = useState("");
   const can = role !== "support" && l.stage !== "live";
   const save = async (extra: Any = {}) => { const r = await bizAct({ action: "lead_update", id: l.id, ...f, lat: f.lat === "" ? undefined : Number(f.lat), lng: f.lng === "" ? undefined : Number(f.lng), disc: Number(f.disc), fee: Number(f.fee), ...extra }); setE(r.error ?? ""); if (!r.error) done(); return !r.error; };
   const D = (k: string, label: string, type = "text") => <L label={label}><input disabled={!can} type={type} className={field} value={f.docs[k] ?? ""} onChange={(ev) => setF({ ...f, docs: { ...f.docs, [k]: ev.target.value } })} /></L>;
@@ -227,11 +227,11 @@ function LeadCard({ l, d, role, done }: { l: Any; d: Any; role: string; done: ()
   return (
     <Box title={`${l.shop}`} note={`${l.phoneFull ? `+91 ${l.phoneFull}` : l.phoneMasked} · ${l.area || "area not set"} · ${d.stages[idx]?.name}${l.liveId ? ` · pharmacy id ${l.liveId}` : ""}`}
       right={l.phoneFull ? <a className="t-caption font-semibold text-green-700" href={`tel:+91${l.phoneFull}`}>Call</a> : null}>
-      {pin && <div className="mb-3 rounded-xl border-2 border-gold bg-gold-50 p-3 text-sm" role="status"><b>{l.shop} is live.</b> Dashboard login: <b>{pin.loginId}</b>, PIN <b className="font-mono text-base">{pin.pin}</b>. Give the PIN to the owner in person; it is shown only now. The pharmacy appears in the customer app within two minutes.</div>}
+      {live && <div className="mb-3 rounded-xl border-2 border-gold bg-gold-50 p-3 text-sm" role="status"><b>{l.shop} is live</b> as partner pharmacy {live}, on a free trial.</div>}
       {can && <div className="mb-3 flex flex-wrap items-center gap-2">
         {!l.owner && <Button small tone="secondary" onClick={() => save({ claim: true })}>Take this lead</Button>}
         {nextStage && nextStage !== "live" && nextStage !== "lost" && <Button small onClick={() => save({ stage: nextStage })}>Move to: {d.stages[idx + 1].name}</Button>}
-        {(l.stage === "training" || l.stage === "agreement") && role === "manager" && <Button small onClick={async () => { if (!(await save())) return; const r = await bizAct({ action: "go_live", id: l.id }); setE(r.error ?? ""); if (!r.error) { setPin(r.data); done(); } }}>Go live</Button>}
+        {(l.stage === "training" || l.stage === "agreement") && role === "manager" && <Button small onClick={async () => { if (!(await save())) return; const r = await bizAct({ action: "go_live", id: l.id }); setE(r.error ?? ""); if (!r.error) { setLive(r.data?.phId ?? ""); done(); } }}>Go live</Button>}
         <span className="flex items-center gap-1"><input className={`${field} h-8 w-48`} placeholder="Why they aren't joining" value={lost} onChange={(ev) => setLost(ev.target.value)} aria-label="Reason not joining" /><Button small tone="ghost" disabled={lost.trim().length < 5} onClick={() => save({ stage: "lost", lostReason: lost })}>Not joining</Button></span>
       </div>}
       {l.missing.length > 0 && l.stage !== "live" && <p className="t-caption mb-3 text-gold-ink">Still needed before "Documents checked": {l.missing.join(", ")}.</p>}

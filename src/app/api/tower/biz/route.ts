@@ -1,6 +1,6 @@
 import { handle, HttpError, json, readJson } from "@/server/http";
 import { PHARMACIES, pharmacy, PRODUCTS } from "@/lib/data";
-import { addLead, billingSweep, businessCards, cancelSub, docProblems, endOffer, goLive, listBills, listLeads, listOffers, listPromos, markBill, promoSpend, promotedNow, resetOwnerPin, saveOffer, savePromo, salesSummary, setPlan, setPromoStatus, STAGES, subOf, syncStores, updateLead } from "@/server/business";
+import { addLead, billingSweep, businessCards, cancelSub, docProblems, endOffer, goLive, listBills, listLeads, listOffers, listPromos, markBill, promoSpend, promotedNow, saveOffer, savePromo, salesSummary, setPlan, setPromoStatus, STAGES, subOf, syncStores, updateLead } from "@/server/business";
 import { orderRows } from "@/server/user";
 import { logAction } from "@/server/tower/service";
 import { getSettings } from "@/server/tower/settings";
@@ -72,7 +72,6 @@ export const POST = handle(async (req) => {
     case "lead_add": { const l = await addLead(me, b); await log("lead", `New lead: ${l.shop}`); return json({ ok: true, id: l.id }); }
     case "lead_update": { const l = await updateLead(me, str("id", 30), b, s); if (typeof b.stage === "string") await log("lead", `${l.shop}: ${STAGES.find(([k]) => k === l.stage)?.[1]}`); return json({ ok: true }); }
     case "go_live": { const r = await goLive(me, str("id", 30)); await log("go_live", `${pharmacy(r.phId).name} is live (${r.phId})`); return json({ ok: true, ...r }); }
-    case "reset_pin": { const r = await resetOwnerPin(me, str("ph", 12)); await log("go_live", `New owner PIN for ${pharmacy(str("ph", 12)).name}`); return json({ ok: true, ...r }); }
   }
   throw new HttpError(400, "Unknown action");
 });

@@ -107,8 +107,6 @@ function PharmaciesScreen() {
   let list = inRange.filter((p) => matches(p) && pass(p, on));
   const by = SORTS[sort].by;
   if (by) list = [...list].sort(by);
-  // Promoted pharmacies (marked "Promoted") lead the Recommended order.
-  if (sort === 0) list = [...list].sort((a, b) => Number(!!b.promoted) - Number(!!a.promoted));
   // Open stores first; with a cart, stores that have more of it come first within "Recommended".
   if (sort === 0 && basket.length) list = [...list].sort((a, b) => basket.filter((id) => stocks(b, id)).length - basket.filter((id) => stocks(a, id)).length);
   list = [...list].sort((a, b) => Number(b.open) - Number(a.open));

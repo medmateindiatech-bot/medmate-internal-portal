@@ -1,11 +1,10 @@
-import { createHash, randomBytes, randomInt } from "crypto";
+import { randomBytes } from "crypto";
 import { PHARMACIES, product, SHOP_OFFERS, type Pharmacy } from "@/lib/data";
 import { DEFAULT_COORDS } from "@/lib/family";
 import { dbGet, dbGetMany, dbList, dbSet } from "./db";
 import { HttpError } from "./http";
 import { notify } from "./notify";
 import { partner, scorecards } from "./partners";
-import { setExtraStoreAccounts } from "./store/auth";
 import { orderRows } from "./user";
 import { docProblems, promoSpend } from "./ops-math";
 export { docProblems, promoSpend };
@@ -16,14 +15,13 @@ import type { Staff } from "./tower/staff";
  * Pharmacy business, run from the tower: offers each pharmacy gives, paid promotions (pharmacies paying for more
  * orders), subscription plans and monthly bills, and the sales and onboarding pipeline from first call to "live".
  *
- * Promotions: a promoted pharmacy is listed first, marked "Promoted", and is recommended over another pharmacy that
- * is at most `promoMaxBoost` rupees cheaper and no faster (never over one that has more of the basket). It pays
- * `cpo` rupees per delivered order it led while promoted, up to its daily budget; once the day's budget is used the
- * promotion rests until tomorrow. Spend is taken from the pharmacy's monthly payout. Medicines themselves are never
- * advertised: promotion is of the pharmacy, never of a prescription product.
+ * Everything here lives in the tower only: offers and promotions are recorded, priced and billed here, and are not
+ * shown to customers until the customer app is connected to them. A promotion charges `cpo` rupees per delivered
+ * order the pharmacy led while promoted, up to its daily budget, taken from the monthly payout. Promotion is of the
+ * pharmacy, never of a prescription product.
  *
- * Going live from the pipeline creates the pharmacy for the customer app, its partner record, a trial subscription and
- * an owner login for the pharmacy dashboard, with no code change or redeploy.
+ * Going live from the pipeline records the pharmacy in the tower (pharmacy lists, zones, scorecards, payouts), its
+ * partner record and a free-trial plan. It does not create a pharmacy dashboard login.
  */
 const clip = (v: unknown, n: number) => (typeof v === "string" ? v.trim().slice(0, n) : "");
 const ymd = (t: number) => new Date(t + 5.5 * 3600e3).toISOString().slice(0, 10);
@@ -35,11 +33,10 @@ const notSupport = (s: Staff) => { if (s.role === "support") throw new HttpError
 const known = (ph: string) => { if (!PHARMACIES.some((p) => p.id === ph)) throw new HttpError(404, "Unknown pharmacy"); };
 
 // ------------------------------------------------------------------ pharmacies created from the tower
-type StoreLogin = { id: string; name: string; role: "owner" | "pharmacist" | "counter"; ph: string; pinSha256: string };
 let syncedAt = 0;
 /**
- * Pharmacies that went live from the tower live in the database. This adds them to the app's pharmacy list and their
- * dashboard logins to the sign-in list. Cheap enough to call at the top of any route that needs pharmacies.
+ * Pharmacies that went live from the tower live in the database. This adds them to the tower's pharmacy list.
+ * Cheap enough to call at the top of any tower route that needs pharmacies.
  */
 export async function syncStores(force = false) {
   if (!force && Date.now() - syncedAt < 15_000) return;
@@ -49,8 +46,6 @@ export async function syncStores(force = false) {
     const i = PHARMACIES.findIndex((x) => x.id === p.id);
     if (i < 0) PHARMACIES.push(p); else Object.assign(PHARMACIES[i], p);
   }
-  const logins = (await dbGetMany<StoreLogin>("partners", await dbList("partners", "login:"))).map((x) => x.value);
-  setExtraStoreAccounts(logins);
 }
 export async function addedStores() { return (await dbGetMany<Pharmacy>("partners", await dbList("partners", "store:"))).map((x) => x.value); }
 
@@ -325,14 +320,13 @@ export async function updateLead(s: Staff, id: string, b: Record<string, unknown
   await dbSet("leads", key, next);
   return next;
 }
-const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 async function ownerPhone(ph: string) {
   const l = (await dbGetMany<Lead>("leads", await dbList("leads", "p:"))).find((x) => x.value.liveId === ph);
   return l?.value.phone ?? null;
 }
 /**
- * Makes a lead a live pharmacy: in the customer app, on the pharmacy dashboard (with an owner login), with its partner
- * record and a free-trial subscription. Returns the owner's PIN once, to hand over in person; it is stored only as a hash.
+ * Makes a lead a live partner in the tower: pharmacy record, partner papers, a free-trial plan and a place in the first
+ * zone (a manager can move it in Settings).
  */
 export async function goLive(s: Staff, id: string) {
   manager(s, "makes a pharmacy live");
@@ -359,30 +353,15 @@ export async function goLive(s: Staff, id: string) {
   };
   await dbSet("partners", `store:${phId}`, p);
   await dbSet("partners", `ph:${phId}`, { licenceNo: l.docs.licenceNo, licenceExpires: l.docs.licenceExpires, gst: l.docs.gst, pharmacist: l.docs.pharmacist, pharmacistReg: l.docs.pharmacistReg, pharmacistRegExpires: l.docs.pharmacistRegExpires, agreementDate: l.docs.agreementDate, commissionPct: null, bankVerified: l.docs.bankVerified, bankLast4: l.docs.bankLast4, notes: `Onboarded from lead ${l.id}`, updatedAt: Date.now(), updatedBy: s.name });
-  const pin = String(randomInt(100000, 1000000));
-  const loginId = `${phId}-owner`;
-  await dbSet("partners", `login:${loginId}`, { id: loginId, name: l.ownerName || `${l.shop} owner`, role: "owner", ph: phId, pinSha256: sha(pin) } satisfies StoreLogin);
   await syncStores(true);
   await setPlan(s, phId, l.plan ?? "starter", settings, true);
-  // On the pharmacy dashboard, and in the first zone of the first city until a manager places it.
+  // In the first zone of the first city until a manager places it.
   const zone = settings.cities[0]?.zones[0];
-  await saveSettings(s, { ...settings, dashboardStores: [...new Set([...settings.dashboardStores, phId])], cities: settings.cities.map((c, ci) => ({ ...c, zones: c.zones.map((z) => (ci === 0 && z === zone ? { ...z, pharmacies: [...z.pharmacies, phId] } : z)) })) });
+  await saveSettings(s, { ...settings, cities: settings.cities.map((c, ci) => ({ ...c, zones: c.zones.map((z) => (ci === 0 && z === zone ? { ...z, pharmacies: [...z.pharmacies, phId] } : z)) })) });
   await dbSet("leads", key, { ...l, stage: "live", liveId: phId, history: [...l.history, { at: Date.now(), by: s.name, text: `Live as ${phId}` }] });
-  await notify(l.phone, `MedMate: welcome, ${l.shop}! You're live. Sign in to the pharmacy dashboard as ${loginId}; your MedMate contact will give you your PIN.`, "partner", undefined, s.name).catch(() => {});
-  return { phId, loginId, pin };
+  await notify(l.phone, `MedMate: welcome, ${l.shop}! You're now a MedMate partner pharmacy. Your MedMate contact will call you about the next steps.`, "partner", undefined, s.name).catch(() => {});
+  return { phId };
 }
-/** A new PIN for a pharmacy owner who lost theirs (shown once). */
-export async function resetOwnerPin(s: Staff, phId: string) {
-  manager(s, "resets a pharmacy PIN");
-  const loginId = `${clip(phId, 12)}-owner`;
-  const cur = await dbGet<StoreLogin>("partners", `login:${loginId}`);
-  if (!cur) throw new HttpError(404, "This pharmacy has no owner login made in the tower");
-  const pin = String(randomInt(100000, 1000000));
-  await dbSet("partners", `login:${loginId}`, { ...cur, pinSha256: sha(pin) });
-  await syncStores(true);
-  return { loginId, pin };
-}
-
 /** Pipeline numbers: leads per stage, follow-ups due, conversion and each salesperson's leads. */
 export function salesSummary(leads: Lead[]) {
   const today = ymd(Date.now());
@@ -401,9 +380,4 @@ export function salesSummary(leads: Lead[]) {
     conversion: closed ? Math.round((leads.filter((l) => l.stage === "live").length / closed) * 100) : null,
     people: [...by.values()].sort((a, b) => b.live - a.live || b.open - a.open),
   };
-}
-
-/** For the customer app (/api/stores): live offers and promoted pharmacies. */
-export async function publicBusiness() {
-  return { offers: await activeOffers(), promoted: await promotedNow(), maxBoost: (await getSettings()).business.promoMaxBoost };
 }
