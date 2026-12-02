@@ -141,13 +141,21 @@ export async function recordPay(s: Staff, key: string, fromDay: string, toDay: s
 }
 
 // ------------------------------------------------------------------ customers
-type CustData = { profile?: { name?: string; email?: string; dob?: string; gender?: string }; wallet?: number; addresses?: { label?: string; line?: string; pin?: string }[]; orders?: Ord[]; family?: unknown[]; rx?: unknown[]; consent?: Record<string, unknown> };
+type CustData = { profile?: { name?: string; email?: string; dob?: string; gender?: string }; wallet?: number; addresses?: { label?: string; line?: string; pin?: string }[]; orders?: Ord[]; family?: unknown[]; rx?: unknown; consent?: Record<string, unknown> };
+// The account keeps the latest prescription as \`rx\` (one object); older ones are only referenced from orders (\`rxId\`).
+const rxCount = (d: CustData) => {
+  const ids = new Set((d.orders ?? []).map((o) => (o as { rxId?: string }).rxId).filter(Boolean));
+  const cur = d.rx && typeof d.rx === "object" ? (d.rx as { id?: string }).id : undefined;
+  if (cur) ids.add(cur);
+  return ids.size;
+};
 const ageOf = (dob?: string) => (dob && /^\d{4}-\d{2}-\d{2}$/.test(dob) ? Math.floor((Date.now() - Date.parse(dob)) / (365.25 * 864e5)) : null);
 const summary = (phone: string, createdAt: number, d: CustData) => {
-  const orders = (d.orders ?? []).filter((o) => o.status !== "cancelled");
+  // Same counting as the profile: every order placed (cancelled included); spend is delivered orders only.
+  const orders = d.orders ?? [];
   return {
     key: keyOf(phone).slice(0, 12), name: d.profile?.name || "(no name)", phoneMasked: mask(phone), since: createdAt, orders: orders.length,
-    spent: orders.filter((o) => o.stage === 3).reduce((s, o) => s + (Number(o.total) || 0), 0), lastOrder: Math.max(0, ...(d.orders ?? []).map((o) => o.at)) || null, wallet: d.wallet ?? 0,
+    spent: orders.filter((o) => o.stage === 3 && o.status !== "cancelled").reduce((s, o) => s + (Number(o.total) || 0), 0), lastOrder: Math.max(0, ...(d.orders ?? []).map((o) => o.at)) || null, wallet: d.wallet ?? 0,
     area: d.addresses?.[0]?.line?.split(",").slice(-2).join(",").trim() ?? "",
   };
 };
@@ -186,7 +194,7 @@ export async function customerProfile(key: string, full: boolean) {
     key, phoneMasked: mask(phone), phoneFull: full ? phone : undefined, since: u.createdAt, lastSeen: u.updatedAt,
     profile: { name: d.profile?.name || "", email: d.profile?.email ? d.profile.email.replace(/^(.).*(@.*)$/, "$1•••$2") : "", age: ageOf(d.profile?.dob), gender: d.profile?.gender || "" },
     addresses: (d.addresses ?? []).map((a) => ({ label: a.label ?? "", area: a.line?.split(",").slice(-2).join(",").trim() ?? "", pin: a.pin ?? "" })),
-    family: (d.family ?? []).length, prescriptions: (d.rx ?? []).length,
+    family: Array.isArray(d.family) ? d.family.length : 0, prescriptions: rxCount(d),
     stats: {
       orders: orders.length, delivered: done.length, cancelled: orders.filter((o) => o.status === "cancelled").length, spent: done.reduce((s, o) => s + (Number(o.total) || 0), 0),
       avgOrder: done.length ? Math.round(done.reduce((s, o) => s + (Number(o.total) || 0), 0) / done.length) : 0, cod: orders.filter((o) => o.pay === "cod").length,
