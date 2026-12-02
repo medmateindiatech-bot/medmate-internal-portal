@@ -25,7 +25,13 @@ export const GET = handle(async (req) => {
   if (view === "overview") {
     await billingSweep();
     const m = q.get("month") ?? month();
-    return json({ month: m, cards: await businessCards(m), plans: s.business.plans, promoted: await promotedNow() });
+    const areaOf = (id: string) => pharmacy(id).area;
+    const cards = (await businessCards(m)).map((c) => ({ ...c, area: areaOf(c.id) }));
+    // The month before, to compare each pharmacy with.
+    const [y, mo] = m.split("-").map(Number);
+    const pm = new Date(Date.UTC(y, mo - 2, 1)).toISOString().slice(0, 7);
+    const prev = q.get("compare") === "1" ? Object.fromEntries((await businessCards(pm)).map((c) => [c.id, { value: c.value, delivered: c.delivered, offers: c.offers, acceptedPct: c.acceptedPct, payable: c.payable, commission: c.commission }])) : null;
+    return json({ month: m, prevMonth: pm, cards, prev, plans: s.business.plans, promoted: await promotedNow() });
   }
   if (view === "offers") {
     const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
@@ -44,7 +50,7 @@ export const GET = handle(async (req) => {
   if (view === "plans") {
     await billingSweep();
     const subs = [];
-    for (const p of PHARMACIES) subs.push({ ...(await subOf(p.id)), name: p.name });
+    for (const p of PHARMACIES) subs.push({ ...(await subOf(p.id)), name: p.name, area: p.area });
     return json({ plans: s.business.plans, trialDays: s.business.trialDays, subs, bills: (await listBills()).map((b) => ({ ...b, pharmacy: pharmacy(b.ph).name })), month: month() });
   }
   if (view === "leads") {
