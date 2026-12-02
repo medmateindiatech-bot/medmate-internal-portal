@@ -100,6 +100,21 @@ export function SettingsView({ onDone }: { onDone: (msg: string) => void }) {
       </section>
 
       <section className="rounded-2xl border border-line bg-surface p-4">
+        <h3 className="t-title mb-2">Dispatch, delivery times, cases and payouts</h3>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={ro} checked={s.ops.autoDispatch} onChange={(e) => set({ ops: { ...s.ops, autoDispatch: e.target.checked } })} /><span className="text-ink-2">Offer packed orders to the best rider first (automatic dispatch)</span></label>
+          {([
+            ["offerSec", "Seconds each rider has to take an offered trip"], ["tries", "Riders tried before offering to all"], ["groupKm", "Group two orders when drops are within (km)"],
+            ["maxActive", "Trips one rider may carry at once"], ["rainExtraMin", "Extra minutes promised in rain mode"], ["caseHours", "Hours to resolve a customer case"],
+            ["autoRefundUpTo", "Refunds approved by rule up to (₹)"], ["commissionPct", "Default pharmacy commission (%)"], ["farDeliveryM", "Flag a delivery marked this far from the address (m)"],
+          ] as const).map(([k, label]) => (
+            <label key={k} className="flex flex-col gap-1 text-sm"><span className="text-ink-2">{label}</span>
+              <input disabled={ro} className={field} inputMode="numeric" value={s.ops[k]} onChange={(e) => set({ ops: { ...s.ops, [k]: n(e.target.value) } })} /></label>
+          ))}
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-line bg-surface p-4">
         <div className="mb-2 flex items-center gap-2"><h3 className="t-title flex-1">Cities and zones</h3>{!ro && <Button small tone="secondary" onClick={() => set({ cities: [...s.cities, { id: "", name: "New city", zones: [] }] })}>Add city</Button>}</div>
         <p className="t-caption mb-3 text-muted">Each pharmacy belongs to one zone. Desk agents see only the zones they work; leads and managers see their whole city.</p>
         <div className="space-y-4">

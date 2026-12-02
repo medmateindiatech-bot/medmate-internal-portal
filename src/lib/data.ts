@@ -3,6 +3,8 @@
 import catalogue from "./catalogue.json";
 import compliance from "./compliance.json";
 import { DEFAULT_LIMITS, scheduleOf, type Limits, type Schedule } from "./schedule";
+import { genericKey } from "./generic";
+export { genericKey };
 
 // Catalogue: prototype products plus a selection of ~1,650 from the Oct 2026 medicine master sheets
 // (scripts/import_oct2026.py). Photos in public/products, full monographs in public/details/<id>.json.
@@ -66,6 +68,8 @@ export type Pharmacy = {
   open: boolean;
   opens?: string;
   missing: string[];
+  /** Out of stock right now, as the pharmacy marked it on its dashboard (kept current from /api/stores). */
+  out?: string[];
   /** Map position */
   lat: number;
   lng: number;
@@ -188,7 +192,24 @@ export const inr = (n: number) => "₹" + n.toLocaleString("en-IN");
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const hash = (x: string) => { let h = 0; for (let i = 0; i < x.length; i++) h = (h * 31 + x.charCodeAt(i)) >>> 0; return h; };
 /** Whether a store stocks a product. Sample rule until real inventory exists: a fixed share of the catalogue is missing per store. */
-export const stocks = (ph: Pharmacy, id: string) => !ph.missing.includes(id) && hash(ph.id + ":" + id) % 100 >= ph.gap;
+export const stocks = (ph: Pharmacy, id: string) => !ph.missing.includes(id) && !ph.out?.includes(id) && hash(ph.id + ":" + id) % 100 >= ph.gap;
+
+/**
+ * Same medicine, different brand: the same ingredients and strengths, the same form (tablet, capsule, syrup…) and the
+ * same release type (SR, ER, MR…). Null for products that are not medicines with a stated strength.
+ */
+let GENERIC_GROUPS: Map<string, Product[]> | null = null;
+/** Other brands of exactly the same medicine, cheapest first. Never Schedule X. */
+export function substitutes(id: string): Product[] {
+  const p = product(id);
+  const k = p && genericKey(p);
+  if (!k) return [];
+  if (!GENERIC_GROUPS) {
+    GENERIC_GROUPS = new Map();
+    for (const x of PRODUCTS) { const g = genericKey(x); if (g) GENERIC_GROUPS.set(g, [...(GENERIC_GROUPS.get(g) ?? []), x]); }
+  }
+  return (GENERIC_GROUPS.get(k) ?? []).filter((x) => x.id !== id && x.sched !== "X").sort((a, b) => a.price - b.price);
+}
 /** Price at a given store; without a store, the standard MedMate price. */
 export const priceAt = (p: Product, ph?: Pharmacy | null) => (ph ? Math.max(1, Math.round(p.mrp * (1 - ph.disc))) : p.price);
 export const offAt = (p: Product, ph?: Pharmacy | null) => Math.round(((p.mrp - priceAt(p, ph)) / p.mrp) * 100);

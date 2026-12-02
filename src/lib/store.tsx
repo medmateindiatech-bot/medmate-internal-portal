@@ -79,7 +79,7 @@ export type Order = {
   /** Two delivery partners: each parcel moves through the stages by itself, and `stage` follows the one furthest behind. */
   parcels?: OrderParcel[];
   /** A problem the customer has to answer, raised from the review desk until pharmacies have their own app. */
-  issue?: { kind: "item" | "pharmacy"; id?: string; ph: string; at: number };
+  issue?: { kind: "item" | "pharmacy"; id?: string; ph: string; at: number; /** Same medicine, another brand, offered by the pharmacist. */ sub?: { id: string; price: number; by: string } };
   /** The rider can't complete a single-parcel trip; another is being assigned. */
   delayed?: boolean;
   /** Offers taken off this order, by who gave them */

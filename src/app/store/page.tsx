@@ -78,6 +78,7 @@ function Dashboard({ onOut }: { onOut: () => void }) {
   const [v, setV] = useState<View | null>(null);
   const [err, setErr] = useState("");
   const [toast, setToast] = useState("");
+  const [stockOpen, setStockOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
   const seen = useRef<Set<string> | null>(null);
   const load = useCallback(async () => {
@@ -114,6 +115,7 @@ function Dashboard({ onOut }: { onOut: () => void }) {
         {v.store.closed
           ? <span className="rounded-lg bg-red px-2.5 py-1 text-sm font-bold">Closed for today{v.store.pause ? ` · ${v.store.pause.reason}` : ""}</span>
           : <span className="rounded-lg bg-white/15 px-2.5 py-1 text-sm font-bold text-gold">Open for orders</span>}
+        <button type="button" onClick={() => setStockOpen(true)} className="rounded-lg bg-white/10 px-2.5 py-1 text-sm font-semibold text-gold hover:bg-white/15">Stock{v.store.outCount ? ` · ${v.store.outCount} out` : ""}</button>
         {canOpen && <button type="button" onClick={() => run({ action: v.store.closed ? "open" : "close" }, v.store.closed ? "You're open for orders" : "Closed for today: no new orders")} className="rounded-lg px-2 py-1 text-sm font-semibold text-gold hover:bg-white/10">{v.store.closed ? "Open now" : "Close for today"}</button>}
         <dl className="flex flex-wrap gap-2 text-sm">
           {[["Offers today", v.today.offers], ["Accepted", v.today.accepted], ["Missed", v.today.missed], ["Handed over", v.today.handedOver], ["Cash riders collect", inr(v.today.cashToCollect)]].map(([k, x]) => (
@@ -137,6 +139,7 @@ function Dashboard({ onOut }: { onOut: () => void }) {
           );
         })}
       </main>
+      {stockOpen && <StockPanel canFile={canOpen} onClose={() => { setStockOpen(false); void load(); }} />}
       {toast && <div role="status" className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-forest px-4 py-2.5 text-sm font-semibold text-white shadow-sh3">{toast}</div>}
     </div>
   );
@@ -145,6 +148,7 @@ function Dashboard({ onOut }: { onOut: () => void }) {
 function Card({ o, now, me, run }: { o: O; now: number; me: View["me"]; run: (b: Record<string, unknown>, ok: string) => Promise<unknown> }) {
   const [why, setWhy] = useState("");
   const [short, setShort] = useState(false);
+  const [shortLine, setShortLine] = useState<string | null>(null);
   const [bt, setBt] = useState<Record<string, { batch: string; exp: string; gtin?: string }>>({});
   const [cold, setCold] = useState({ temp: "", box: "" });
   const [checked, setChecked] = useState(false);
@@ -174,7 +178,14 @@ function Card({ o, now, me, run }: { o: O; now: number; me: View["me"]; run: (b:
         {o.lines.map((l) => (
           <li key={l.id} className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 text-sm">
             <span className="min-w-0 flex-1"><span className="font-semibold">{l.qty} ×</span> {l.name}{l.pack ? <span className="t-caption text-muted"> · {l.pack}</span> : null}{l.rx && <span className="ml-1"><Chip tone="red">{l.sched === "H1" ? "Schedule H1" : "Rx"}</Chip></span>}</span>
-            {short && <Button small tone="danger" onClick={() => { setShort(false); void run({ ...base, action: "short", itemId: l.id }, "Customer asked: get it elsewhere or remove it"); }}>Short</Button>}
+            {short && shortLine !== l.id && <Button small tone="danger" onClick={() => { if (l.subs.length) setShortLine(l.id); else { setShort(false); void run({ ...base, action: "short", itemId: l.id }, "Customer asked: get it elsewhere or remove it. Marked out of stock here."); } }}>Short</Button>}
+            {short && shortLine === l.id && (
+              <span className="flex w-full flex-col gap-1.5 rounded-lg bg-mint-50 p-2">
+                <span className="t-caption font-semibold">Offer the same medicine in another brand you have? The customer decides.{l.rx && me.role !== "pharmacist" ? " Only the pharmacist can offer one for a prescription medicine." : ""}</span>
+                {l.subs.map((s) => <Button key={s.id} small tone="secondary" disabled={l.rx && me.role !== "pharmacist"} onClick={() => { setShort(false); setShortLine(null); void run({ ...base, action: "short", itemId: l.id, subId: s.id }, `Offered ${s.name} to the customer`); }}>{s.name}{s.pack ? ` · ${s.pack}` : ""} · {inr(s.price)}</Button>)}
+                <Button small tone="danger" onClick={() => { setShort(false); setShortLine(null); void run({ ...base, action: "short", itemId: l.id }, "Customer asked: get it elsewhere or remove it. Marked out of stock here."); }}>No substitute: just report it short</Button>
+              </span>
+            )}
             {o.lane === "packing" && (
               <span className="flex w-full gap-1.5 sm:w-auto">
                 <input className={`${field} h-8 min-w-0 flex-1 sm:w-36`} placeholder="Scan pack or type batch" aria-label={`Batch of ${l.name}`} value={bt[l.id]?.batch ?? ""} onChange={(e) => setBatch(l.id, e.target.value)} />
@@ -193,7 +204,7 @@ function Card({ o, now, me, run }: { o: O; now: number; me: View["me"]; run: (b:
             <span className={`text-sm font-bold ${left !== null && left <= 20 ? "text-red" : "text-ink-2"}`}>{left === null ? "" : left > 0 ? `${left}s to answer` : "Time's up"}</span>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button small tone="secondary" onClick={() => setShort(!short)}>{short ? "Cancel" : "An item is short…"}</Button>
+            <Button small tone="secondary" onClick={() => { setShort(!short); setShortLine(null); }}>{short ? "Cancel" : "An item is short…"}</Button>
             <select className={`${field} h-8`} value={why} onChange={(e) => setWhy(e.target.value)} aria-label="Why you can't take it"><option value="">Can't take it: why?</option>{DECLINE.map((x) => <option key={x}>{x}</option>)}</select>
             <Button small tone="danger" disabled={!why} onClick={() => run({ ...base, action: "decline", reason: why }, "Declined: the customer will choose another pharmacy")}>Decline</Button>
           </div>
@@ -252,4 +263,67 @@ function ring() {
     });
     setTimeout(() => void ctx.close(), 1200);
   } catch { /* no audio */ }
+}
+
+type OutRow = { id: string; name: string; pack: string; at: number; by: string; how: "marked" | "short" | "file" };
+/** What this pharmacy has run out of. The customer app stops sending orders that need these items here. */
+function StockPanel({ canFile, onClose }: { canFile: boolean; onClose: () => void }) {
+  const [out, setOut] = useState<OutRow[] | null>(null);
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState<{ id: string; name: string; pack: string; out: boolean }[]>([]);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const list = useCallback(async () => { const r = await act({ action: "stock_list" }); if (r.ok) setOut((r.data as { out: OutRow[] }).out); }, []);
+  useEffect(() => { void list(); }, [list]);
+  useEffect(() => {
+    if (q.trim().length < 2) { setFound([]); return; }
+    const t = setTimeout(async () => { const r = await act({ action: "stock_find", q }); if (r.ok) setFound((r.data as { items: typeof found }).items); }, 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  const mark = async (id: string, isOut: boolean) => {
+    setBusy(true);
+    const r = await act({ action: "stock", id, out: isOut });
+    setBusy(false);
+    setNote(r.ok ? (isOut ? "Marked out of stock" : "Back in stock") : r.error);
+    setFound((f) => f.map((x) => (x.id === id ? { ...x, out: isOut } : x)));
+    await list();
+  };
+  const file = async (f: File | undefined) => {
+    if (!f) return;
+    setBusy(true);
+    const r = await act({ action: "stock_file", text: await f.text() });
+    setBusy(false);
+    if (!r.ok) { setNote(r.error); return; }
+    const d = r.data as { out: number; back: number; unknownCount: number };
+    setNote(`Stock file read: ${d.out} out of stock, ${d.back} back in${d.unknownCount ? `, ${d.unknownCount} lines not recognised` : ""}.`);
+    await list();
+  };
+  const HOW = { marked: "marked", short: "reported short on an order", file: "stock file" } as const;
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
+      <aside className="flex h-full w-full max-w-md flex-col gap-3 overflow-y-auto bg-surface p-4 shadow-sh3" onClick={(e) => e.stopPropagation()} aria-label="Stock">
+        <div className="flex items-center gap-2"><h2 className="t-h3 flex-1">Out of stock</h2><Button small tone="secondary" onClick={onClose}>Close</Button></div>
+        <p className="t-caption text-ink-2">Customers aren&apos;t offered these items from your pharmacy. Marks clear by themselves after 14 days. Reporting an item short on an order adds it here.</p>
+        <input className={`${field} w-full`} placeholder="Search a medicine to mark out or back in" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search medicines" />
+        {found.length > 0 && (
+          <ul className="divide-y divide-line rounded-lg border border-line">
+            {found.map((p) => <li key={p.id} className="flex items-center gap-2 px-2.5 py-1.5 text-sm"><span className="min-w-0 flex-1">{p.name}{p.pack ? <span className="t-caption text-muted"> · {p.pack}</span> : null}</span><Button small tone={p.out ? "secondary" : "danger"} disabled={busy} onClick={() => mark(p.id, !p.out)}>{p.out ? "Back in stock" : "Out of stock"}</Button></li>)}
+          </ul>
+        )}
+        {note && <p role="status" className="t-caption font-semibold text-green-700">{note}</p>}
+        {canFile && (
+          <label className="t-caption flex flex-col gap-1 rounded-lg border border-dashed border-line-2 p-2.5">
+            <span className="font-semibold">Upload a stock file from your billing software</span>
+            <span className="text-muted">CSV with product name (or MedMate code) and quantity per line. Quantity 0 marks it out; above 0 marks it back in.</span>
+            <input type="file" accept=".csv,.txt,text/csv" disabled={busy} onChange={(e) => void file(e.target.files?.[0])} />
+          </label>
+        )}
+        {out === null ? <p className="t-caption text-muted">Loading…</p> : out.length === 0 ? <p className="t-caption text-muted">Nothing marked out of stock.</p> : (
+          <ul className="divide-y divide-line rounded-lg border border-line">
+            {out.map((x) => <li key={x.id} className="flex items-center gap-2 px-2.5 py-1.5 text-sm"><span className="min-w-0 flex-1">{x.name}<span className="t-caption block text-muted">{HOW[x.how]} by {x.by} · {new Date(x.at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span></span><Button small tone="secondary" disabled={busy} onClick={() => mark(x.id, false)}>Back in stock</Button></li>)}
+          </ul>
+        )}
+      </aside>
+    </div>
+  );
 }

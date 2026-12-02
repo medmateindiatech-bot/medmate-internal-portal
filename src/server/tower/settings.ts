@@ -35,6 +35,13 @@ export type Settings = {
   compliance: { grievanceDays: number; concernDays: number; inactiveYears: number };
   /** What a rider earns per delivered trip (₹) until real payouts exist, and the Karnataka welfare fee (% of payout). */
   riderPay: { perTrip: number; welfareFeePct: number };
+  /**
+   * Tier 2 operations. Dispatch: offer each packed order to the best rider first (nearest, least busy, or already
+   * collecting from the same pharmacy nearby), for `offerSec`, up to `tries` riders, then to every rider on duty.
+   * Rain: minutes added to every promised time while a lead has it switched on. Cases: hours to resolve a customer
+   * complaint; refunds up to `autoRefundUpTo` are approved by rule (first claim in 30 days, not flagged).
+   */
+  ops: { autoDispatch: boolean; offerSec: number; tries: number; groupKm: number; maxActive: number; rain: boolean; rainExtraMin: number; caseHours: number; autoRefundUpTo: number; commissionPct: number; farDeliveryM: number };
   updatedAt?: number;
   updatedBy?: string;
 };
@@ -58,6 +65,7 @@ export const DEFAULT_SETTINGS: Settings = {
   compliance: { grievanceDays: 30, concernDays: 14, inactiveYears: 3 },
   // The notified Karnataka rate must be confirmed with the labour department; 1% is a placeholder.
   riderPay: { perTrip: 40, welfareFeePct: 1 },
+  ops: { autoDispatch: true, offerSec: 45, tries: 3, groupKm: 2, maxActive: 2, rain: false, rainExtraMin: 10, caseHours: 24, autoRefundUpTo: 200, commissionPct: 12, farDeliveryM: 300 },
 };
 
 export async function getSettings(): Promise<Settings> {
@@ -69,6 +77,7 @@ export async function getSettings(): Promise<Settings> {
     approvals: { ...DEFAULT_SETTINGS.approvals, ...(s?.approvals ?? {}) },
     compliance: { ...DEFAULT_SETTINGS.compliance, ...(s?.compliance ?? {}) },
     riderPay: { ...DEFAULT_SETTINGS.riderPay, ...(s?.riderPay ?? {}) },
+    ops: { ...DEFAULT_SETTINGS.ops, ...(s?.ops ?? {}) },
   };
 }
 
@@ -129,7 +138,16 @@ export async function saveSettings(by: Staff, input: unknown): Promise<Settings>
   const pctIn = Number(b.riderPay?.welfareFeePct ?? cur.riderPay.welfareFeePct);
   if (!Number.isFinite(pctIn) || pctIn < 0 || pctIn > 5) throw new HttpError(400, "Welfare fee must be between 0 and 5 per cent");
   const riderPay = { perTrip: num(b.riderPay?.perTrip ?? cur.riderPay.perTrip, 0, 1000, "Rider pay per trip"), welfareFeePct: Math.round(pctIn * 100) / 100 };
-  const next: Settings = { timers, creditLimit, approvals, riderCashLimit, cities, scopes, dashboardStores, compliance, riderPay, updatedAt: Date.now(), updatedBy: by.name };
+  const o = { ...cur.ops, ...(b.ops ?? {}) };
+  const ops = {
+    autoDispatch: o.autoDispatch === true, rain: o.rain === true,
+    offerSec: num(o.offerSec, 15, 300, "Seconds a rider has to take an offered trip"), tries: num(o.tries, 1, 10, "Riders tried before offering to all"),
+    groupKm: num(o.groupKm, 0, 10, "Grouping distance (km)"), maxActive: num(o.maxActive, 1, 4, "Trips a rider may carry at once"),
+    rainExtraMin: num(o.rainExtraMin, 0, 60, "Extra minutes in rain"), caseHours: num(o.caseHours, 1, 168, "Hours to resolve a case"),
+    autoRefundUpTo: num(o.autoRefundUpTo, 0, 2000, "Refunds approved by rule up to"), commissionPct: num(o.commissionPct, 0, 40, "Pharmacy commission (%)"),
+    farDeliveryM: num(o.farDeliveryM, 50, 5000, "Distance that flags a delivery as far from the address (m)"),
+  };
+  const next: Settings = { timers, creditLimit, approvals, riderCashLimit, cities, scopes, dashboardStores, compliance, riderPay, ops, updatedAt: Date.now(), updatedBy: by.name };
   await dbSet("tower", "settings", next);
   return next;
 }
@@ -151,4 +169,13 @@ export function visiblePharmacies(s: Settings, staff: Staff, cityId?: string): {
   const zoneLimited: Role[] = ["agent", "support"];
   const zones = city.zones.filter((z) => !(zoneLimited.includes(staff.role) && sc.zones?.length) || sc.zones!.includes(z.id));
   return { city, pharmacies: new Set(zones.flatMap((z) => z.pharmacies)), cities };
+}
+
+/** Rain mode: a shift lead or city manager switches it on and off during a shift; every promise gets the extra minutes. */
+export async function setRain(by: Staff, on: boolean): Promise<Settings> {
+  if (by.role !== "manager" && by.role !== "lead") throw new HttpError(403, "A shift lead or city manager switches rain mode");
+  const cur = await getSettings();
+  const next = { ...cur, ops: { ...cur.ops, rain: on }, updatedAt: Date.now(), updatedBy: by.name };
+  await dbSet("tower", "settings", next);
+  return next;
 }

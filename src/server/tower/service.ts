@@ -307,9 +307,12 @@ async function orderOf(ref: string, orderId: string, s?: Staff) {
   return { u, o, orders };
 }
 async function saveOrder(u: UserDoc, orders: Ord[], next: Ord) {
+  const prev = orders.find((x) => x.id === next.id);
   u.data.orders = orders.map((x) => (x.id === next.id ? next : x));
   u.rev += 1; u.updatedAt = Date.now();
   await saveUser(u);
+  // A new message from MedMate on the order also goes to the customer's phone (notify.ts).
+  if (next.mmMsg && next.mmMsg.at !== prev?.mmMsg?.at) { const { notify } = await import("../notify"); await notify(u.phone, `MedMate, order ${next.id}: ${next.mmMsg.text}`, "update", next.id); }
 }
 const riderOf = (v: unknown): Person | undefined => {
   const r = v as { name?: unknown; phone?: unknown } | undefined;

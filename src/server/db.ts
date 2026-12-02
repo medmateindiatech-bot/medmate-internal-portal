@@ -8,12 +8,12 @@ import { bumpChange, sql, tx } from "./pg";
  * Customer records ("users") are written only through user.ts, which checks nobody changed the record since it was
  * read and keeps the `orders` table in step.
  */
-export type Bucket = "users" | "otp" | "ratelimit" | "rx" | "leads" | "devices" | "pairing" | "ops" | "events" | "clips" | "riderloc" | "tower" | "riders" | "compliance";
+export type Bucket = "users" | "otp" | "ratelimit" | "rx" | "leads" | "devices" | "pairing" | "ops" | "events" | "clips" | "riderloc" | "tower" | "riders" | "compliance" | "stock" | "cases" | "outbox" | "partners" | "dispatch";
 
 export const keyOf = (phone: string) => createHash("sha256").update(phone).digest("hex").slice(0, 32);
 
 /** Buckets whose changes staff screens should hear about at once. */
-const WATCHED = new Set<Bucket>(["tower", "riderloc", "riders", "compliance"]);
+const WATCHED = new Set<Bucket>(["tower", "riderloc", "riders", "compliance", "stock", "cases", "partners", "dispatch"]);
 
 export async function dbGet<T>(bucket: Bucket, key: string): Promise<T | null> {
   const r = await sql<{ value: T }>("select value from kv where bucket = $1 and key = $2", [bucket, key]);

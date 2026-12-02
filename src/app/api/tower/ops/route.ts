@@ -1,0 +1,167 @@
+import { handle, HttpError, json, readJson } from "@/server/http";
+import { PHARMACIES, pharmacy, product } from "@/lib/data";
+import { addNote, CASE_KINDS, CASE_SOURCES, listCases, listRefunds, markRefund, openCase, reconciliation, resolveCase, ruleCheck, type Case } from "@/server/cases";
+import { dispatchBoard, openToAll } from "@/server/dispatch";
+import { applyEta, appliedEta, learnedEta, PARTS } from "@/server/eta";
+import { FLAG_NAMES, fraudFlags, reviewFlag } from "@/server/fraud";
+import { channel, outbox, resend } from "@/server/notify";
+import { earnings, markPayout, partner, riderRecords, saveRider, savePartner, scorecards, setRiderStatus } from "@/server/partners";
+import { importStock, setOut, stockOf } from "@/server/stock";
+import { logAction } from "@/server/tower/service";
+import { getSettings, setRain } from "@/server/tower/settings";
+import { requireStaff, type Staff } from "@/server/tower/staff";
+
+/**
+ * Tier 2 screens of the control tower: Dispatch, Delivery times, Stock, Cases, Messages, Payments, Pharmacy partners,
+ * Rider records and Fraud checks. Support can look at everything and change nothing; desk agents work dispatch, stock,
+ * cases and messages but not money, partner records or fraud. Every change is in the activity log.
+ */
+const day = (s: string | null, end: boolean, fallback: number) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? Date.parse(`${s}T00:00:00+05:30`) + (end ? 864e5 : 0) : fallback);
+const mask = (p: string) => "••••••" + p.slice(-4);
+const money = (me: Staff) => { if (me.role === "agent") throw new HttpError(403, "Payments, partner records and fraud checks are for shift leads, city managers and support"); };
+const acts = (me: Staff) => { if (me.role === "support") throw new HttpError(403, "Support is view only"); };
+const caseView = (c: Case) => ({ ...c, phone: mask(c.phone), ref: c.ref, kindName: CASE_KINDS[c.kind], sourceName: CASE_SOURCES[c.source] });
+
+export const GET = handle(async (req) => {
+  const me = await requireStaff();
+  const q = new URL(req.url).searchParams;
+  const view = q.get("view");
+  const to = day(q.get("to"), true, Date.now());
+  const from = day(q.get("from"), false, to - 7 * 864e5);
+  const s = await getSettings();
+
+  if (view === "dispatch") return json({ ...(await dispatchBoard()), ops: s.ops });
+  if (view === "eta") {
+    const applied = await appliedEta();
+    return json({ stats: await learnedEta(), parts: PARTS.map(([k, label]) => ({ k, label })), applied, base: PHARMACIES.map((p) => ({ id: p.id, name: p.name, eta: p.eta })), rain: s.ops.rain, rainExtraMin: s.ops.rainExtraMin });
+  }
+  if (view === "stock") {
+    const ph = q.get("ph") ?? "";
+    const all = [];
+    for (const p of PHARMACIES) all.push({ id: p.id, name: p.name, out: Object.keys((await stockOf(p.id)).out).length, onDashboard: s.dashboardStores.includes(p.id) });
+    const one = PHARMACIES.some((p) => p.id === ph) ? await stockOf(ph) : null;
+    const find = (q.get("q") ?? "").trim().toLowerCase();
+    return json({
+      pharmacies: all,
+      out: one ? Object.entries(one.out).map(([id, e]) => ({ id, name: product(id)?.name ?? id, ...e })).sort((a, b) => b.at - a.at) : [],
+      importedAt: one?.importedAt ?? null,
+      found: one && find.length >= 2 ? (await import("@/lib/data")).PRODUCTS.filter((p) => p.name.toLowerCase().includes(find) || p.comp.toLowerCase().includes(find)).slice(0, 12).map((p) => ({ id: p.id, name: p.name, out: !!one.out[p.id] })) : [],
+    });
+  }
+  if (view === "cases") {
+    const items = await listCases({ status: q.get("status") ?? undefined, since: Date.now() - 60 * 864e5 });
+    return json({ items: items.map(caseView), kinds: CASE_KINDS, sources: CASE_SOURCES, caseHours: s.ops.caseHours, autoRefundUpTo: s.ops.autoRefundUpTo });
+  }
+  if (view === "case_rule") {
+    const c = (await listCases({})).find((x) => x.id === q.get("id"));
+    if (!c) throw new HttpError(404, "Case not found");
+    return json(await ruleCheck(c, Math.round(Number(q.get("amount")))));
+  }
+  if (view === "outbox") return json({ items: (await outbox({ since: from, status: q.get("status") ?? undefined })).map((m) => ({ ...m, phone: mask(m.phone) })), channel: channel() });
+  if (view === "payments") { money(me); return json({ refunds: (await listRefunds({ since: from })).map((r) => ({ ...r, phone: mask(r.phone) })).filter((r) => r.at < to), money: await reconciliation(from, to) }); }
+  if (view === "partners") {
+    money(me);
+    const month = q.get("month") ?? new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 7);
+    const docs: Record<string, unknown> = {};
+    for (const p of PHARMACIES) docs[p.id] = await partner(p.id);
+    return json({ month, cards: await scorecards(month, s.ops.commissionPct), docs, defaultPct: s.ops.commissionPct });
+  }
+  if (view === "riders") {
+    money(me);
+    const recs = await riderRecords();
+    return json({ riders: recs.map(({ phone, ...r }) => ({ ...r, key: phone.slice(-4), phoneFull: me.role === "manager" || me.role === "lead" ? phone : undefined })), earnings: await earnings(from, to, s.riderPay.perTrip, s.riderPay.welfareFeePct), perTrip: s.riderPay.perTrip });
+  }
+  if (view === "fraud") { money(me); return json({ flags: await fraudFlags(s), names: FLAG_NAMES }); }
+  throw new HttpError(400, "Unknown view");
+});
+
+export const POST = handle(async (req) => {
+  const me = await requireStaff();
+  acts(me);
+  const b = (await readJson(req)) as Record<string, unknown>;
+  const str = (k: string, n = 60) => (typeof b[k] === "string" ? (b[k] as string).trim().slice(0, n) : "");
+  const log = (action: string, detail: string, orderId?: string, amount?: number) => logAction(me, { action, detail, orderId, amount });
+  switch (b.action) {
+    case "open_all": {
+      await openToAll(str("ref", 32), str("orderId", 24), me.name);
+      await log("dispatch_open", "Opened to every rider on duty", str("orderId", 24));
+      return json({ ok: true });
+    }
+    case "eta_apply": {
+      if (me.role !== "manager") throw new HttpError(403, "Only a city manager changes promised delivery times");
+      const d = await applyEta(b.times, me.name);
+      await log("eta_apply", `Promised times: ${Object.entries(d.times).map(([k, v]) => `${pharmacy(k).name} ${v} min`).join(", ") || "back to catalogue times"}`);
+      return json({ ok: true });
+    }
+    case "rain": {
+      await setRain(me, b.on === true);
+      await log("rain_mode", b.on === true ? "Rain mode on: extra minutes added to every promise" : "Rain mode off");
+      return json({ ok: true });
+    }
+    case "stock_mark": {
+      const ph = str("ph", 8);
+      if (!PHARMACIES.some((p) => p.id === ph)) throw new HttpError(404, "Unknown pharmacy");
+      await setOut(ph, str("id", 40), b.out === true, `${me.name} (MedMate)`);
+      await log("stock", `${pharmacy(ph).name}: ${product(str("id", 40))?.name} ${b.out === true ? "out of stock" : "back in stock"}`);
+      return json({ ok: true });
+    }
+    case "stock_file": {
+      const ph = str("ph", 8);
+      if (!PHARMACIES.some((p) => p.id === ph)) throw new HttpError(404, "Unknown pharmacy");
+      const r = await importStock(ph, typeof b.text === "string" ? b.text.slice(0, 400_000) : "", `${me.name} (MedMate)`);
+      await log("stock", `${pharmacy(ph).name} stock file: ${r.out} out, ${r.back} back in, ${r.unknownCount} not recognised`);
+      return json({ ok: true, ...r });
+    }
+    case "case_open": {
+      const c = await openCase(me.name, b);
+      await log("case_open", `Case: ${CASE_KINDS[c.kind]} (${CASE_SOURCES[c.source]})`, c.orderId);
+      return json({ ok: true, id: c.id });
+    }
+    case "case_note": { await addNote(str("id", 40), me.name, b.text); return json({ ok: true }); }
+    case "case_resolve": {
+      const c = await resolveCase(me, str("id", 40), b);
+      const r = c.resolution!;
+      await log("case_resolve", `${CASE_KINDS[c.kind]}: ${r.kind}${r.amount ? ` ₹${r.amount}${r.rule ? " (by rule)" : ""}` : ""}`, c.orderId, r.amount);
+      return json({ ok: true });
+    }
+    case "resend": {
+      if (me.role !== "manager" && me.role !== "lead") throw new HttpError(403, "A shift lead or city manager resends messages");
+      const m = await resend(str("id", 40), me.name);
+      if (!m) throw new HttpError(404, "Message not found");
+      return json({ ok: true, status: m.status });
+    }
+    case "refund_mark": {
+      const r = await markRefund(me, str("id", 40), b);
+      await log("refund_paid", `Refund ₹${r.amount} ${r.status}${r.utr ? ` · UTR ${r.utr}` : ""}`, r.orderId, r.amount);
+      return json({ ok: true });
+    }
+    case "partner_save": {
+      const ph = str("ph", 8);
+      await savePartner(me, ph, (b.doc ?? {}) as Record<string, unknown>);
+      await log("partner_record", `${pharmacy(ph).name}: partner record updated`);
+      return json({ ok: true });
+    }
+    case "payout_mark": {
+      await markPayout(me, str("month", 7), str("ph", 8), b);
+      await log("pharmacy_payout", `${pharmacy(str("ph", 8)).name} ${str("month", 7)} paid · UTR ${str("ref", 30).toUpperCase()}`, undefined, Math.round(Number(b.amount)));
+      return json({ ok: true });
+    }
+    case "rider_save": {
+      const r = await saveRider(me, (b.doc ?? {}) as Record<string, unknown>);
+      await log("rider_record", `Rider record: ${r.name}`);
+      return json({ ok: true });
+    }
+    case "rider_status": {
+      const phone = str("phone", 10);
+      await setRiderStatus(me, phone, b.suspend === true, b.reason);
+      await log("rider_status", `${b.suspend === true ? "Suspended" : "Reinstated"} rider ••••${phone.slice(-4)}: ${str("reason", 300)}`);
+      return json({ ok: true });
+    }
+    case "fraud_review": {
+      await reviewFlag(me, str("id", 16), b.outcome);
+      await log("fraud_review", `Fraud flag reviewed: ${str("outcome", 200)}`);
+      return json({ ok: true });
+    }
+  }
+  throw new HttpError(400, "Unknown action");
+});

@@ -43,12 +43,12 @@ export function OrderIssue({ o }: { o: Order }) {
     );
   }
   if (!item) return null;
-  const choices = [item.move ? { patch: item.move, label: `Get it from ${item.alt!.name}`, sub: `${inr(item.price)} · ${item.added ? "Adds a ₹15 pickup. About 8 min longer." : "No extra stop."}` } : null, item.remove ? { patch: item.remove, label: "Remove it from this order", sub: "Your offers are worked out again." } : null].filter((x): x is NonNullable<typeof x> => !!x);
+  const choices = [item.sub ? { patch: item.sub.patch, label: `Switch to ${item.sub.name}`, sub: `Same medicine and strength${item.sub.brand ? ` by ${item.sub.brand}` : ""}, offered by the pharmacist · ${inr(item.sub.price)} each${item.sub.price < item.sub.was ? ` (${inr(item.sub.was - item.sub.price)} less)` : item.sub.price > item.sub.was ? ` (${inr(item.sub.price - item.sub.was)} more)` : ""}` } : null, item.move ? { patch: item.move, label: `Get it from ${item.alt!.name}`, sub: `${inr(item.price)} · ${item.added ? "Adds a ₹15 pickup. About 8 min longer." : "No extra stop."}` } : null, item.remove ? { patch: item.remove, label: "Remove it from this order", sub: "Your offers are worked out again." } : null].filter((x): x is NonNullable<typeof x> => !!x);
   const chosen = choices[Math.min(pick, choices.length - 1)];
   return (
     <section className="flex flex-col gap-2 rounded-2xl border border-gold bg-gold-50 p-4" aria-label="Your order needs your answer">
       <p className="t-title">{item.shop} can’t supply {item.name}</p>
-      <p className="t-caption text-ink-2">Your other items are still on track.{item.rx ? " A prescription medicine can’t move to another pharmacy without a new pharmacist check, so contact MedMate if you still need it." : ""}</p>
+      <p className="t-caption text-ink-2">Your other items are still on track.{item.rx && !item.sub ? " A prescription medicine can’t move to another pharmacy without a new pharmacist check, so contact MedMate if you still need it." : ""}{item.sub ? " Ask your doctor if you’re unsure about switching brands." : ""}</p>
       <div className="flex flex-col gap-2" role="radiogroup" aria-label="What to do">{choices.map((c, i) => opt(i, c.label, c.sub, c.patch.total ?? o.total))}</div>
       {chosen ? <Btn block onClick={() => { app.patchOrder(o.id, chosen.patch); app.notify("Your order is updated"); }}>Confirm · {inr(chosen.patch.total ?? o.total)}</Btn> : <p className="t-caption text-ink-2">This is your only item, so you can cancel below at no charge.</p>}
       <p className="t-caption text-ink-2">If you don’t answer in about {ANSWER_MINUTES} minutes, the item is left out, or our team calls you.</p>

@@ -4,6 +4,7 @@ import { HttpError } from "./http";
 import { loadUser, loadUserByKey, orderRows, saveUser, updateUser, type UserDoc } from "./user";
 import { needsCold, product } from "@/lib/data";
 import { coldBreaches } from "./tower/rules";
+import { noteRiderPosition, offeredTo, type Dispatch } from "./dispatch";
 
 /**
  * Fulfilment after the pharmacy: the rider app (trips, pickup, live location, delivery code, cash), returns and
@@ -25,7 +26,7 @@ type Ord = Record<string, unknown> & {
   pay?: string; total?: number; lines?: Line[]; dest?: string; phId?: string; via?: string; delayed?: boolean; ret?: OrderReturn; rating?: unknown; cash?: { amount: number; at: number; by: Rider };
   walletUsed?: number; coldChain?: boolean; offers?: Record<string, { answer?: string }>; packed?: Record<string, unknown>; pickupCode?: string;
   otpFails?: number; otpLocked?: boolean; unreachable?: { at: number; calls?: number }; returning?: { at: number; by: string; reason?: string }; coldCleared?: { at: number; by: string; why: string; decision: "deliver" | "return" }; cold?: { at: number; temp: number; where: string; by?: string }[]; sos?: { at: number; by: string; lat?: number; lng?: number; cleared?: boolean };
-  cancelledAt?: number; cancelledBy?: string; cancelReason?: string;
+  cancelledAt?: number; cancelledBy?: string; cancelReason?: string; dispatch?: Dispatch;
 };
 
 /** Days after delivery when a problem can still be reported. */
@@ -37,6 +38,15 @@ export const RETURN_DAYS = 2;
  * (RIDER_SECRET in `x-rider-key`, locally a fixed value works) with a typed name and phone.
  */
 export async function requireRider(req: Request): Promise<Rider> {
+  const r = await signedInRider(req);
+  // A rider a city manager suspended can't take or work trips; they see the reason (Karnataka gig workers law).
+  const { suspension } = await import("./partners");
+  const why = await suspension(r.phone);
+  if (why) throw new HttpError(403, `Your MedMate rider account is suspended: ${why} You can call MedMate ops about it.`);
+  return r;
+}
+
+async function signedInRider(req: Request): Promise<Rider> {
   const { currentRider, riderKeyAllowed } = await import("./riderauth");
   const acct = await currentRider();
   if (acct) return { name: acct.name, phone: acct.phone };
@@ -103,7 +113,7 @@ export async function riderTrips(r: Rider) {
     };
     const st = o.stage ?? 0;
     const collect = o.pay === "cod" ? Number(o.total) || 0 : 0;
-    if (st === 1 && !o.rider) { if (summary.onDuty && !(overCash && collect > 0)) trips.push({ ...base, phone: null, address: area, kind: "offer", collect }); }
+    if (st === 1 && !o.rider) { if (summary.onDuty && !(overCash && collect > 0) && offeredTo(o, r.phone)) trips.push({ ...base, phone: null, address: area, kind: "offer", collect }); }
     else if (st === 1 && mine(o, r)) trips.push({ ...base, kind: "pickup", collect });
     else if (st === 2 && mine(o, r) && o.returning) trips.push({ ...base, kind: "goback", collect: 0 });
     else if (st === 2 && mine(o, r)) trips.push({ ...base, kind: "deliver", collect });
@@ -120,7 +130,10 @@ async function riderSelf(r: Rider, d: { action: RiderAction; on?: boolean; lat?:
   const doc: RiderDoc = (await loadRider(r.phone)) ?? { name: r.name, phone: r.phone, onDuty: false };
   doc.name = r.name; doc.seen = now;
   if (typeof d.lat === "number" && typeof d.lng === "number") { doc.lat = d.lat; doc.lng = d.lng; }
-  if (d.action === "duty") { doc.onDuty = !!d.on; doc.since = now; }
+  if (d.action === "duty") {
+    if (doc.onDuty !== !!d.on) { const { logDuty } = await import("./partners"); await logDuty(r.phone, !!d.on); }
+    doc.onDuty = !!d.on; doc.since = now;
+  }
   if (d.action === "sos") doc.sos = { at: now, lat: d.lat, lng: d.lng };
   await dbSet("riders", r.phone, doc);
   return doc;
@@ -151,6 +164,7 @@ export async function riderAct(r: Rider, d: { ref: string; orderId: string; acti
     if (st !== 2 || !mine(o, r)) throw new HttpError(409, "Location is shared only while you are delivering this order");
     if (typeof d.lat !== "number" || typeof d.lng !== "number" || Math.abs(d.lat) > 90 || Math.abs(d.lng) > 180) throw new HttpError(400, "Bad location");
     await dbSet("riderloc", o.id, { lat: d.lat, lng: d.lng, at: now });
+    await noteRiderPosition(r.phone, d.lat, d.lng).catch(() => {});
     return;
   }
   let next: Ord;
@@ -158,6 +172,7 @@ export async function riderAct(r: Rider, d: { ref: string; orderId: string; acti
   if (d.action === "accept") {
     if (st !== 1) throw new HttpError(409, "Only packed orders can be accepted");
     if (o.rider && !mine(o, r)) throw new HttpError(409, "Another rider already took this trip");
+    if (!o.rider && !offeredTo(o, r.phone)) throw new HttpError(409, "This trip is offered to another rider right now");
     const doc = await loadRider(r.phone);
     if (!doc?.onDuty) throw new HttpError(409, "Go on duty first");
     const { getSettings } = await import("./tower/settings");
@@ -193,7 +208,12 @@ export async function riderAct(r: Rider, d: { ref: string; orderId: string; acti
       if (o.pay === "cod" && !d.cash) throw new HttpError(400, "Confirm the cash you collected");
       const stageAt = [...(o.stageAt ?? [o.at])]; stageAt[3] = now;
       const cold = needsCold(o) ? { cold: [...(o.cold ?? []), { at: now, temp: Math.round(d.temp! * 10) / 10, by: r.name, where: "delivery" }] } : {};
-      next = { ...o, ...cold, stage: 3, stageAt, delayed: undefined, unreachable: undefined, cash: o.pay === "cod" ? { amount: Number(o.total) || 0, at: now, by: r } : undefined };
+      // Where the rider was when they marked it delivered, against the address (for the tower's fraud checks).
+      const loc = await dbGet<{ lat: number; lng: number; at: number }>("riderloc", o.id);
+      const addr = (Array.isArray(u.data.addresses) ? (u.data.addresses as { id?: string; lat?: number; lng?: number }[]) : []).find((a) => a.id === o.dest);
+      const { km } = await import("./dispatch");
+      const far = loc && now - loc.at < 3 * 60_000 && typeof addr?.lat === "number" && typeof addr?.lng === "number" ? Math.round(km(loc, { lat: addr.lat, lng: addr.lng! }) * 1000) : undefined;
+      next = { ...o, ...cold, stage: 3, stageAt, delayed: undefined, unreachable: undefined, cash: o.pay === "cod" ? { amount: Number(o.total) || 0, at: now, by: r } : undefined, ...(far !== undefined ? { deliveredFarM: far } : {}) };
     }
   } else if (d.action === "unreachable") {
     if (st !== 2 || !mine(o, r)) throw new HttpError(409, "Only while delivering");
@@ -214,6 +234,10 @@ export async function riderAct(r: Rider, d: { ref: string; orderId: string; acti
   u.rev += 1; u.updatedAt = now;
   await saveUser(u);
   if (after) after();
+  // Tell the customer outside the app (WhatsApp or SMS; test mode until a provider is set up).
+  const { notify } = await import("./notify");
+  if (d.action === "pickup") await notify(u.phone, `MedMate: your order ${o.id} is on the way with ${r.name}.${o.code ? ` Share delivery code ${o.code} only when you have the parcel.` : ""}`, "on_the_way", o.id);
+  if (d.action === "deliver" && (next.stage ?? 0) === 3) await notify(u.phone, `MedMate: order ${o.id} was delivered. Something wrong? Reply or call us within 2 days.`, "delivered", o.id);
 }
 
 /** The rider's last shared position for one of the customer's orders, if fresh (under 2 minutes). */
@@ -263,6 +287,10 @@ export async function rateOrder(phone: string, d: { orderId: string; stars: numb
   return editOrder(phone, d.orderId, (o) => {
     if ((o.stage ?? 0) !== 3) throw new HttpError(409, "Rate once the order is delivered");
     return { ...o, rating: { stars, tags: d.tags.filter((t) => typeof t === "string").slice(0, 6).map((t) => t.slice(0, 30)), at: Date.now() } };
+  }).then(async (res) => {
+    // One or two stars opens a support case for the tower to call the customer.
+    if (stars <= 2) { const { caseFromRating } = await import("./cases"); await caseFromRating(phone, d.orderId, stars, d.tags).catch(() => {}); }
+    return res;
   });
 }
 

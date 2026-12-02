@@ -37,7 +37,11 @@ export function itemChoices(o: Order) {
   const alt = line.product.rx ? undefined : [...stops.filter((s) => s.id !== issue.ph), ...sellers(line.product.id).filter((s) => !stops.includes(s) && s.id !== issue.ph)].find((s) => sellers(line.product.id).includes(s));
   const added = alt && !stops.includes(alt);
   const move = alt ? withLines(o, all.map((l) => (l === line ? { ...l, ph: alt, price: priceAt(l.product, alt) } : l)), (o.delivery ?? 0) + (added ? SECOND_PICKUP_FEE : 0), added ? [...stops, alt] : stops) : null;
-  return { name: line.product.name, rx: !!line.product.rx, shop: pharmacy(issue.ph).name, alt, price: alt ? priceAt(line.product, alt) : 0, added: !!added, move, remove };
+  // The pharmacist offered the same medicine in another brand, from the same pharmacy: no extra stop.
+  const subP = issue.sub ? product(issue.sub.id) : undefined;
+  const swap = subP ? withLines(o, all.map((l) => (l === line ? { ...l, product: subP, price: issue.sub!.price } : l)), o.delivery ?? 0, stops) : null;
+  const sub = subP && swap ? { name: subP.name, brand: subP.brand, price: issue.sub!.price, was: line.price, patch: swap } : null;
+  return { name: line.product.name, rx: !!line.product.rx, shop: pharmacy(issue.ph).name, alt, price: alt ? priceAt(line.product, alt) : 0, added: !!added, move: line.product.rx ? null : move, remove, sub };
 }
 
 /** The next-best pharmacies when one doesn't respond, none of them the one that went quiet. */

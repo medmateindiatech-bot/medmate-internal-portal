@@ -3,7 +3,8 @@ import { dbDel, dbGet, dbList, dbSet, dbAdd } from "../db";
 import { HttpError } from "../http";
 import { loadRxFile } from "../rx";
 import { orderRows, updateUser, type UserDoc } from "../user";
-import { LIMITS, PHARMACIES, needsCold, pharmacy, product } from "@/lib/data";
+import { LIMITS, PHARMACIES, PRODUCTS, needsCold, pharmacy, priceAt, product, stocks, substitutes } from "@/lib/data";
+import { importStock, setOut, stockOf } from "../stock";
 import { expiryEnd, maxQtyFor, parseExpiry } from "@/lib/schedule";
 import type { Order } from "@/lib/store";
 import { stageOf } from "../tower/rules";
@@ -85,6 +86,14 @@ export async function sweep(force = false) {
   if (!force && now - lastSweep < 10_000) return;
   lastSweep = now;
   const settings = await getSettings();
+  try { await offerSweep(settings, now); } finally {
+    // Then offer packed orders to riders, one at a time, best first (dispatch.ts).
+    const { dispatchSweep } = await import("../dispatch");
+    await dispatchSweep(settings, (orderId, detail) => sysLog({ action: "auto_dispatch", orderId, detail })).catch(() => {});
+  }
+}
+
+async function offerSweep(settings: Awaited<ReturnType<typeof getSettings>>, now: number) {
   const T = settings.timers;
   const onDash = new Set(settings.dashboardStores);
   for (const r of await orderRows({ live: true })) {
@@ -151,6 +160,9 @@ async function pauseIfQuiet(ph: string, n: number, windowMin: number) {
 /** Pharmacies closed for today (by the store itself, the control tower, or an automatic pause). Public: the app uses it. */
 export async function closedStores(): Promise<{ id: string; paused?: { at: number; reason: string } }[]> {
   const out = [];
+  // A pharmacy whose drug licence has expired takes no orders until a manager updates its record.
+  const { licenceExpired } = await import("../partners");
+  for (const id of await licenceExpired()) out.push({ id, paused: { at: Date.now(), reason: "Drug licence expired" } });
   for (const k of await dbList("tower", "closed:")) {
     if ((await dbGet<string>("tower", k)) !== dayKey()) continue;
     const id = k.slice(7);
@@ -167,6 +179,10 @@ export async function storeView(me: StoreUser) {
   const now = Date.now(), t0 = today0();
   const ph = me.ph;
   const rows = await orderRows({ live: true, since: t0 });
+  const stock = await stockOf(ph);
+  const inStock = (id: string) => stocks(pharmacy(ph), id) && !stock.out[id];
+  /** Same-medicine brands this pharmacy can offer instead, cheapest first (shown when it reports an item short). */
+  const subsFor = (id: string) => substitutes(id).filter((s) => inStock(s.id)).slice(0, 4).map((s) => ({ id: s.id, name: s.name, price: priceAt(s, pharmacy(ph)), pack: s.size ?? "" }));
   const orders = [];
   for (const r of rows) {
     const o = r.data as unknown as Ord;
@@ -191,13 +207,13 @@ export async function storeView(me: StoreUser) {
       ref: r.user_key, id: o.id, at: o.at, lane, speed: o.speed, stage,
       // Before accepting, a pharmacy sees the area only; the customer's first name appears once it has the order.
       customer: accepted ? String(r.cust_name ?? "Customer").split(" ")[0] : null, area: area(r.addr), note: accepted ? o.note ?? null : null,
-      lines: lines.map((l) => { const p = product(l.id); return { id: l.id, name: p?.name ?? l.id, qty: l.qty, price: l.price ?? p?.price ?? 0, mrp: p?.mrp ?? 0, rx: !!p?.rx, sched: p?.sched ?? null, pack: (p as { size?: string } | undefined)?.size ?? "" }; }),
+      lines: lines.map((l) => { const p = product(l.id); return { id: l.id, name: p?.name ?? l.id, qty: l.qty, price: l.price ?? p?.price ?? 0, mrp: p?.mrp ?? 0, rx: !!p?.rx, sched: p?.sched ?? null, pack: (p as { size?: string } | undefined)?.size ?? "", subs: lane === "new" ? subsFor(l.id) : [] }; }),
       batches: o.batches?.[ph] ?? null, minShelfDays: LIMITS.minShelfDays,
       amount: lines.reduce((s, l) => s + (l.price ?? product(l.id)?.price ?? 0) * l.qty, 0),
       pay: o.pay, rx: hasRx(o, ph), rxPending: !!o.rxPending, rxFile: accepted && hasRx(o, ph) && me.role !== "counter",
       offer: off ? { until: off.until, answer: off.answer ?? null, reason: off.reason ?? null } : null,
       others: (unit?.stops ?? []).filter((x) => x !== ph).map((x) => ({ name: pharmacy(x).name, accepted: o.offers?.[x]?.answer === "accepted" })),
-      issue: o.issue ? { kind: o.issue.kind, mine: o.issue.ph === ph } : null,
+      issue: o.issue ? { kind: o.issue.kind, mine: o.issue.ph === ph, sub: o.issue.sub ? product(o.issue.sub.id)?.name ?? null : null } : null,
       packed: o.packed?.[ph] ?? null, pickupCode: o.packed?.[ph] ? o.pickupCode ?? null : null,
       rider: stage >= 1 ? (o.parcels?.find((p) => p.n === unit?.n)?.rider ?? o.rider ?? null)?.name ?? null : null,
       coldChain: needsCold(o),
@@ -207,7 +223,7 @@ export async function storeView(me: StoreUser) {
   const pause = closed ? await dbGet<{ at: number; reason: string }>("tower", `pause:${ph}`) : null;
   const done = orders.filter((o) => o.lane === "out" || o.lane === "done");
   return {
-    now, me: { ...me, roleName: STORE_ROLE_NAME[me.role] }, store: { id: ph, name: pharmacy(ph).name, area: pharmacy(ph).area, closed, pause },
+    now, me: { ...me, roleName: STORE_ROLE_NAME[me.role] }, store: { id: ph, name: pharmacy(ph).name, area: pharmacy(ph).area, closed, pause, outCount: Object.keys(stock.out).length },
     orders: orders.sort((a, b) => a.at - b.at),
     today: {
       offers: orders.filter((o) => o.offer).length, accepted: orders.filter((o) => o.offer?.answer === "accepted").length,
@@ -232,12 +248,35 @@ export async function storeAct(me: StoreUser, b: Record<string, unknown>) {
     return {};
   }
   if (action === "rx") return { file: await rxFor(me, clip(b.ref, 32), clip(b.orderId, 24)) };
+  // Live stock: what this pharmacy has run out of. Anyone at the counter can mark it; the customer app stops offering it.
+  if (action === "stock_list") {
+    const d = await stockOf(me.ph);
+    return { out: Object.entries(d.out).map(([id, e]) => ({ id, name: product(id)?.name ?? id, pack: product(id)?.size ?? "", ...e })).sort((a, b) => b.at - a.at), importedAt: d.importedAt ?? null };
+  }
+  if (action === "stock_find") {
+    const q = clip(b.q, 40).toLowerCase();
+    if (q.length < 2) return { items: [] };
+    const d = await stockOf(me.ph);
+    return { items: PRODUCTS.filter((p) => p.name.toLowerCase().includes(q) || p.comp.toLowerCase().includes(q)).slice(0, 12).map((p) => ({ id: p.id, name: p.name, pack: p.size ?? "", out: !!d.out[p.id] })) };
+  }
+  if (action === "stock") {
+    const id = clip(b.id, 40);
+    await setOut(me.ph, id, b.out === true, me.name);
+    await writeLog(who, { action: "store_stock", detail: `${product(id)?.name ?? id} marked ${b.out === true ? "out of stock" : "back in stock"}` });
+    return {};
+  }
+  if (action === "stock_file") {
+    if (me.role === "counter") throw new HttpError(403, "Only the owner or pharmacist uploads the stock file");
+    const r = await importStock(me.ph, typeof b.text === "string" ? b.text.slice(0, 400_000) : "", me.name);
+    await writeLog(who, { action: "store_stock", detail: `Stock file: ${r.out} out, ${r.back} back in, ${r.unknownCount} not recognised` });
+    return r;
+  }
 
   const ref = clip(b.ref, 32), orderId = clip(b.orderId, 24);
   if (!/^[0-9a-f]{32}$/.test(ref) || !orderId) throw new HttpError(400, "ref and orderId are required");
   const now = Date.now();
   const onDash = (await getSettings()).dashboardStores.includes(me.ph);
-  let detail = "";
+  let detail = "", shortItem = "";
   await updateUser(ref, (u) => {
     const orders = (u.data.orders ?? []) as Ord[];
     const o = orders.find((x) => x.id === orderId);
@@ -268,8 +307,18 @@ export async function storeAct(me: StoreUser, b: Record<string, unknown>) {
       if (o.issue) throw new HttpError(409, "The customer is already answering a question on this order");
       const line = linesFor(o, me.ph).find((l) => l.id === itemId);
       if (!line) throw new HttpError(404, "That item isn't yours on this order");
-      next = { ...o, issue: { kind: "item", id: itemId, ph: me.ph, at: now } };
-      detail = `Item short: ${product(itemId)?.name ?? itemId}`;
+      // Optionally the pharmacist offers the same medicine in another brand. The customer decides; nothing changes without them.
+      const subId = clip(b.subId, 40);
+      let sub: { id: string; price: number; by: string } | undefined;
+      if (subId) {
+        const s = substitutes(itemId).find((x) => x.id === subId);
+        if (!s) throw new HttpError(400, "That isn't the same medicine (same ingredients, strength and form)");
+        if ((product(itemId)?.rx || s.rx) && me.role !== "pharmacist") throw new HttpError(403, "Only the registered pharmacist can offer a substitute for a prescription medicine");
+        sub = { id: s.id, price: priceAt(s, pharmacy(me.ph)), by: me.name };
+      }
+      next = { ...o, issue: { kind: "item", id: itemId, ph: me.ph, at: now, ...(sub ? { sub } : {}) } };
+      detail = `Item short: ${product(itemId)?.name ?? itemId}${sub ? ` · offered ${product(sub.id)?.name} at ${sub.price}` : ""}`;
+      shortItem = itemId;
     } else if (action === "packed") {
       if (unit.stage !== 1) throw new HttpError(409, "Packing hasn't started for this order");
       if (o.packed?.[me.ph]) throw new HttpError(409, "Already packed");
@@ -289,6 +338,8 @@ export async function storeAct(me: StoreUser, b: Record<string, unknown>) {
     u.data.orders = orders.map((x) => (x === o ? next : x));
   });
   await writeLog(who, { action: `store_${action}`, orderId, detail });
+  // Reporting an item short also marks it out here, so the next customer isn't offered it from this pharmacy.
+  if (shortItem) await setOut(me.ph, shortItem, true, me.name, "short").catch(() => {});
   return {};
 }
 

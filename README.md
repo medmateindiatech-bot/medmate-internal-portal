@@ -40,7 +40,7 @@ The staff screen that watches every live order and lists only the ones that need
 
 - **Sign in:** "Sign in with Google" once `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` are set (two-step login is enforced by your Google Workspace policy), or a staff ID and PIN. Accounts and roles come from `TOWER_STAFF`. Locally, four demo accounts show on the sign-in screen: `asha/1111` desk agent (South zone only), `vikram/2222` shift lead, `meera/3333` city manager, `sana/4444` support (view only). A deployment without `TOWER_STAFF` refuses every sign-in.
 - **Sessions:** end 12 hours after sign-in, or after 30 minutes without clicks or typing.
-- **Screens:** Problems queue, Live board, Map, Pharmacies, Riders, Returns, Reports, Shift handover, Activity log, Settings, an order panel with the actions each role may take, and a printable fallback sheet (`/tower/print`).
+- **Screens:** Problems queue, Live board, Map, Pharmacies, Riders, Returns, Cases, Operations, Reports, Shift handover, Activity log, Settings, an order panel with the actions each role may take, and a printable fallback sheet (`/tower/print`).
 - **Problem rules:** `src/server/tower/rules.ts`, E1–E17 from the spec (E17: a cold-chain reading outside 2–8 °C), including cold-chain, wrong delivery codes, rider SOS, customer unreachable, pharmacy paused and rider cash over the limit. Every timer is in Settings.
 - **Actions:** `src/server/tower/service.ts`. Role-checked on the server, limited to the person's city and zones, written to the activity log. A second person approves hand-marked deliveries, credits above the asker's limit and refunds above ₹1,000 (all in Settings).
 - **Settings** (city managers): timers, credit limits, approval amounts, rider cash limit, cities and zones, who works which zones, and which pharmacies use the pharmacy dashboard.
@@ -50,6 +50,21 @@ The staff screen that watches every live order and lists only the ones that need
 - **Reports:** shift and weekly numbers, problems by type, staff actions, and an orders CSV.
 
 - **Compliance tab** (shift leads, city managers, support; not desk agents): H1 register with CSV, batch recall (which customers got a batch; full phone numbers for managers only, logged), cold-chain readings, customer privacy requests, data breach log with the 72-hour steps, rider concerns, and the rider welfare-fee report. Due dates come from Settings → Compliance and riders.
+
+## Operations (Tier 2, all in the tower)
+
+Everything here is for MedMate staff in the tower; the rider app and customer app only see the results.
+
+- **Automatic dispatch** (`src/server/dispatch.ts`, maths in `src/server/ops-math.ts`): a packed order is offered to one rider at a time for `offerSec`, best first (nearest to the pharmacy, least busy, or already collecting from the same pharmacy with a drop within `groupKm`), up to `tries` riders, then opened to everyone on duty. Riders over the cash limit don't get cash orders; suspended riders get nothing. Operations → Dispatch shows who has each offer and can open it to all at once. Off switch in Settings.
+- **Delivery times** (`src/server/eta.ts`): hand-over time, ride minutes per km, median, 80% time and on-time rate per pharmacy and part of the day, from the last 4 weeks. A city manager applies the suggested promise; the customer app then uses it. Rain mode (leads and managers) adds `rainExtraMin` to every promise; there is no weather feed yet, so it is a manual switch.
+- **Pharmacy stock** (`src/server/stock.ts`): out-of-stock items per pharmacy, from the pharmacy dashboard, "an item is short", a CSV stock file (`name or code, quantity`), or tower staff. Customers aren't offered an item from a store that is out of it. When an item is short the pharmacy can offer a generic substitute (same ingredients, strength, form and release; never Schedule X; prescription items only by the pharmacist), and the customer chooses on the track page. **The Head of Pharmacy must sign off the substitution policy.**
+- **Cases** (`src/server/cases.ts`): every complaint gets a case with a deadline (`caseHours`); 1–2 star ratings open one by themselves. Refunds up to `autoRefundUpTo` for wrong, missing, damaged, overcharged or late orders are approved by rule if it's the customer's first in 30 days; anything else needs a lead or manager (or an agent within their credit limit).
+- **Customer messages** (`src/server/notify.ts`): case updates, refunds, "on the way" (with the delivery code) and "delivered" go by WhatsApp (`WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`), else SMS (Twilio), else test mode where nothing leaves MedMate. Operations → Customer messages shows every message; failed ones can be resent. WhatsApp and SMS need approved templates (and DLT registration for SMS) before go-live.
+- **Refunds and cash:** MedMate Money refunds are paid at once; UPI and bank refunds stay "to pay" until Finance records the bank reference (UTR). There is no payment gateway connection yet. Cash check: cash each rider collected against cash handed in, per day, and prepaid orders without a payment reference.
+- **Pharmacy partners** (`src/server/partners.ts`): drug licence, GST, pharmacist registration, agreement, commission and payout account (last 4 digits only). Monthly scorecard (offers answered, answer time, misses, shorts, ratings) and payout (items value less commission), marked paid with a UTR by a city manager. A pharmacy whose licence has expired is closed for orders.
+- **Rider records:** licence, vehicle papers, insurance, police verification, with expiry alerts; earnings and hours on duty for any period. Only a city manager suspends or reinstates a rider, with a reason the rider is told.
+- **Fraud checks** (`src/server/fraud.ts`, leads and managers): delivered far from the address, many refunds, first-order coupon reused at one address, one prescription on several accounts, refused cash orders, locked delivery codes, cash not handed in. Nothing is blocked automatically; staff record what they found.
+- **Roles:** desk agents use Dispatch, Delivery times, Stock, Cases and Messages; money, partner, rider records and fraud are for leads, managers and support (view only). Every change is in the activity log.
 
 ## Medicine rules (Tier 1 compliance)
 
@@ -76,7 +91,7 @@ Riders sign in with their own ID and PIN (`RIDER_STAFF`; locally `rider-imran/99
 ## Demo data and tests
 
 - `node scripts/seed-tower-demo.mjs` (with `npm run dev` running) resets a demo customer (+91 9000000777) whose orders show every problem type, a pending prescription and a return. Local only.
-- `npm test` runs the rule, message, schedule, barcode and cold-chain tests.
+- `npm test` runs the rule, message, schedule, barcode, cold-chain, dispatch, delivery-time and substitute tests.
 - Locally the Rx desk has `rx-pharmacist/7777` (can decide) and `rx-desk/8888` (view only). Demo order NM-TD0015 carries an H1 antibiotic: verify its prescription, accept and pack it at Sri Sai (`ss-pharmacist/5555`) and it appears in the H1 register.
 
 ## Deploy

@@ -9,6 +9,8 @@ import { Button, field, type Snap } from "./kit";
 import { SettingsView } from "./settings";
 import { Reports } from "./reports";
 import { Compliance } from "./compliance";
+import { Cases } from "./cases";
+import { Operations } from "./ops";
 import { Returns } from "./returns";
 import { Activity, Board, Handover, Pharmacies, Queue, Riders } from "./views";
 
@@ -21,7 +23,7 @@ const LiveMap = dynamic(() => import("./live-map"), { ssr: false, loading: () =>
 type Me = { id: string; name: string; role: string; roleName: string };
 type Demo = { id: string; name: string; role: string; pin: string }[] | null;
 type Ways = { google: boolean; pin: boolean };
-const TABS = [["queue", "Problems"], ["board", "Live board"], ["map", "Map"], ["pharmacies", "Pharmacies"], ["riders", "Riders"], ["returns", "Returns"], ["reports", "Reports"], ["compliance", "Compliance"], ["handover", "Shift handover"], ["activity", "Activity log"], ["settings", "Settings"]] as const;
+const TABS = [["queue", "Problems"], ["board", "Live board"], ["map", "Map"], ["pharmacies", "Pharmacies"], ["riders", "Riders"], ["returns", "Returns"], ["cases", "Cases"], ["ops", "Operations"], ["reports", "Reports"], ["compliance", "Compliance"], ["handover", "Shift handover"], ["activity", "Activity log"], ["settings", "Settings"]] as const;
 type Tab = (typeof TABS)[number][0];
 /** Safety refresh; changes arrive at once through the live update stream. */
 const POLL_MS = 15000;
@@ -187,6 +189,8 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
             {tab === "returns" && <Returns snap={snap} onDone={done} open={setOpenId} />}
             {tab === "reports" && <Reports city={snap.city.id} />}
             {tab === "compliance" && <Compliance role={me.role} />}
+            {tab === "cases" && <Cases role={me.role} />}
+            {tab === "ops" && <Operations role={me.role} />}
           </>
         )}
       </main>
