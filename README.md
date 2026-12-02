@@ -94,6 +94,8 @@ https://medmate-ops.189-72-176-127.sslip.io serves only the Control Tower and th
 - Service: `medmate-ops` (systemd, user `deploy`, port 3010). Settings in `/srv/sites/medmate-ops/shared/.env` (secrets; never commit).
 - Data: embedded Postgres (PGlite) in `/srv/sites/medmate-ops/data/pg` (`MM_ALLOW_LOCAL_DB=1`).
 - Web: a `medmate-ops.189-72-176-127.sslip.io` block in `/etc/caddy/Caddyfile`; HTTPS is automatic.
+- Backups: `medmate-ops-backup.timer` runs `/usr/local/sbin/medmate-ops-backup` nightly at 03:30 IST. It stops the service for a few seconds, saves `data/pg` to `/srv/backups/medmate-ops/pg-<date>.tar.gz` and keeps 14 days. These copies are on the same server; copy them elsewhere before this holds real data. To restore, follow the comment at the top of the script.
+- Accounts: `TOWER_STAFF` and `REVIEW_STAFF` (pharmacist and desk) in the server's `.env`. The old review key is off (`REVIEW_ALLOW_KEY` not set).
 
 To release a new commit: copy `git archive HEAD` to a new `releases/<commit>` folder, then as `deploy` run `npx -y npm@11.19.0 ci && npm run build`. npm 11 is needed because the server's npm 10 rejects the lock file. Then point `current` at it and run `systemctl restart medmate-ops`.
 
