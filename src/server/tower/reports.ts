@@ -1,6 +1,7 @@
 import { dbAdd, dbGetMany, dbList } from "../db";
 import { orderRows } from "../user";
 import { needsCold, pharmacy } from "@/lib/data";
+import { localityOf } from "../ops-math";
 import { deadlineOf, stageOf, type Problem, type RuleOrder } from "./rules";
 import { getSettings, placeOf, visiblePharmacies } from "./settings";
 import type { LogLine } from "./service";
@@ -30,14 +31,16 @@ export async function recordProblems(problems: Problem[], now = Date.now()) {
   }
 }
 
-type Ord = RuleOrder & { phId: string; via?: string; pay?: string; total?: number; cancelledBy?: string; cancelReason?: string; cancelledAt?: number; offers?: Record<string, { round: number; answer?: string }>; packed?: Record<string, { at: number }>; lines?: { id: string }[] };
+type Ord = RuleOrder & { phId: string; via?: string; pay?: string; total?: number; cancelledBy?: string; cancelReason?: string; cancelledAt?: number; offers?: Record<string, { round: number; answer?: string }>; packed?: Record<string, { at: number }>; lines?: { id: string }[]; rider?: { name?: string }; rating?: { stars?: number }; ret?: { status?: string } };
 
 export async function buildReport(me: Staff, opts: { from: number; to: number; city?: string }) {
   const { from, to } = opts;
   const settings = await getSettings();
   const vis = visiblePharmacies(settings, me, opts.city);
   const inScope = (o: Ord) => [o.phId, ...(o.via ? o.via.split(",") : [])].some((id) => vis.pharmacies.has(id));
-  const rows = (await orderRows({ placedSince: from })).filter((r) => r.placed_at < to).map((r) => r.data as unknown as Ord).filter(inScope);
+  const raw = (await orderRows({ placedSince: from })).filter((r) => r.placed_at < to && r.placed_at >= from && inScope(r.data as unknown as Ord));
+  const rows = raw.map((r) => r.data as unknown as Ord);
+  const areaOf = new Map(raw.map((r) => { const parts = (r.addr?.line ?? "").split(",").map((x) => x.trim()).filter(Boolean); const a = parts.length > 2 ? parts[parts.length - 2] : parts[0] ?? ""; return [r.id, a ? localityOf(a.replace(/\s*\d{6}$/, "")) : ""]; }));
   const ids = new Set(rows.map((o) => o.id));
 
   const dayList = days(from, to);
@@ -68,7 +71,8 @@ export async function buildReport(me: Staff, opts: { from: number; to: number; c
       coldBreach: needsCold(o) && ride !== null && ride > settings.timers.coldLimit,
       problems: [...new Set(probs.filter((p) => p.orderId === o.id).map((p) => p.rule))].join(" "),
       needsPerson: probs.some((p) => p.orderId === o.id),
-      delivered, cancelled, day: dayKey(o.at),
+      delivered, cancelled, day: dayKey(o.at), hour: new Date(o.at + 5.5 * 3600e3).getUTCHours(), area: areaOf.get(o.id) || "Not known", rider: o.rider?.name ?? "", phId: o.phId,
+      sales: delivered ? Number(o.total) || 0 : 0, stars: o.rating?.stars ?? null, returned: !!o.ret?.status,
     };
   });
 
@@ -95,14 +99,27 @@ export async function buildReport(me: Staff, opts: { from: number; to: number; c
       refunds: lg.filter((l) => l.action === "return_decision" && (l.amount ?? 0) > 0).reduce((s, l) => s + (l.amount ?? 0), 0),
       handDelivered: lg.filter((l) => l.action === "advance" && (l.detail ?? "").startsWith("Marked delivered by hand")).length,
       staffActions: lg.filter(staffLog).length,
+      sales: delivered.reduce((t, o) => t + o.sales, 0), avgOrder: delivered.length ? Math.round(delivered.reduce((t, o) => t + o.sales, 0) / delivered.length) : null,
+      rating: round1(avg(list.map((o) => o.stars).filter((x): x is number => x !== null))), ratings: list.filter((o) => o.stars !== null).length,
+      returns: list.filter((o) => o.returned).length, cashPct: pct(list.filter((o) => o.pay === "cod").length, list.length), expressPct: pct(list.filter((o) => o.speed === "express").length, list.length),
     };
   };
   const totals = { ...summarise(perOrder, logs, probs), medianFirstActionMin: round1(median(firstAction)) };
   const byDay = dayList.map((d) => ({ day: d, ...summarise(perOrder.filter((o) => o.day === d), logs.filter((l) => dayKey(l.at) === d), probs.filter((p) => dayKey(p.at) === d)) }));
+  // The same measures split by pharmacy, drop area, rider, hour of day, speed and payment (orders only, no log lines).
+  const split = (key: (o: (typeof perOrder)[number]) => string) => {
+    const groups = new Map<string, typeof perOrder>();
+    for (const o of perOrder) { const k = key(o); if (!k) continue; groups.set(k, [...(groups.get(k) ?? []), o]); }
+    return [...groups.entries()].map(([k, list]) => { const sm = summarise(list, [], probs.filter((p) => list.some((o) => o.id === p.orderId))); return { key: k, orders: sm.orders, delivered: sm.delivered, onTimePct: sm.onTimePct, cancelled: sm.cancelledByMedmate + sm.cancelledByCustomer, cancelledByMedmate: sm.cancelledByMedmate, needsPersonPct: sm.needsPersonPct, avgConfirmMin: sm.avgConfirmMin, avgPickupMin: sm.avgPickupMin, avgRideMin: sm.avgRideMin, sales: sm.sales, avgOrder: sm.avgOrder, rating: sm.rating, ratings: sm.ratings, returns: sm.returns, problems: sm.problems, firstOfferAcceptPct: sm.firstOfferAcceptPct, coldBreaches: sm.coldBreaches }; });
+  };
+  const breakdowns = {
+    pharmacy: split((o) => o.pharmacy), area: split((o) => o.area), rider: split((o) => o.rider), hour: split((o) => String(o.hour).padStart(2, "0")),
+    speed: split((o) => o.speed || "standard"), pay: split((o) => (o.pay === "cod" ? "Cash" : (o.pay || "Not known").toUpperCase())), zone: split((o) => o.zone),
+  };
   const count = <T,>(xs: T[], key: (x: T) => string) => Object.entries(xs.reduce<Record<string, number>>((m, x) => { const k = key(x); m[k] = (m[k] ?? 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]);
   return {
     from, to, city: vis.city.name,
-    totals, byDay,
+    totals, byDay, breakdowns,
     problemsByRule: count(probs, (p) => p.rule),
     cancelReasons: count(perOrder.filter((o) => o.status === "cancelled by MedMate"), (o) => o.cancelReason || "No reason"),
     actionsByType: count(logs.filter(staffLog), (l) => l.action),
@@ -112,7 +129,7 @@ export async function buildReport(me: Staff, opts: { from: number; to: number; c
 
 /** The per-order rows as CSV (opens in Excel or Google Sheets). */
 export function toCsv(rows: Awaited<ReturnType<typeof buildReport>>["perOrder"]) {
-  const head = ["Order", "Placed (UTC)", "Pharmacy", "Zone", "Speed", "Payment", "Total (₹)", "Status", "Cancel reason", "Minutes to confirm", "Minutes to pickup", "Minutes on the road", "On time", "First offer", "Cold-chain breach", "Problems"];
+  const head = ["Order", "Placed (UTC)", "Pharmacy", "Zone", "Drop area", "Rider", "Speed", "Payment", "Total (₹)", "Status", "Cancel reason", "Minutes to confirm", "Minutes to pickup", "Minutes on the road", "On time", "First offer", "Cold-chain breach", "Problems", "Rating", "Returned"];
   const cell = (v: unknown) => { const s = v === null || v === undefined ? "" : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  return [head, ...rows.map((r) => [r.id, r.placed, r.pharmacy, r.zone, r.speed, r.pay, r.total, r.status, r.cancelReason, r.confirmMin, r.pickupMin, r.rideMin, r.onTime === null ? "" : r.onTime ? "yes" : "no", r.firstOffer, r.coldBreach ? "yes" : "", r.problems])].map((r) => r.map(cell).join(",")).join("\n");
+  return [head, ...rows.map((r) => [r.id, r.placed, r.pharmacy, r.zone, r.area, r.rider, r.speed, r.pay, r.total, r.status, r.cancelReason, r.confirmMin, r.pickupMin, r.rideMin, r.onTime === null ? "" : r.onTime ? "yes" : "no", r.firstOffer, r.coldBreach ? "yes" : "", r.problems, r.stars ?? "", r.returned ? "yes" : ""])].map((r) => r.map(cell).join(",")).join("\n");
 }

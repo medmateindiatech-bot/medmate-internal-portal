@@ -13,12 +13,14 @@ export const GET = handle(async (req) => {
   };
   const to = day(q.get("to"), true) ?? Date.now();
   const from = day(q.get("from"), false) ?? to - 864e5;
-  if (from >= to || to - from > 62 * 864e5) throw new HttpError(400, "Choose up to 62 days");
+  if (from >= to || to - from > 92 * 864e5) throw new HttpError(400, "Choose up to 92 days");
   const r = await buildReport(me, { from, to, city: q.get("city") ?? undefined });
   if (q.get("format") === "csv") {
     await logAction(me, { action: "export", detail: `Downloaded orders CSV ${q.get("from")} to ${q.get("to")} (${r.perOrder.length} orders)` });
     return new Response(toCsv(r.perOrder), { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="medmate-orders-${q.get("from") ?? "from"}-to-${q.get("to") ?? "to"}.csv"`, "Cache-Control": "no-store" } });
   }
   const { perOrder, ...rest } = r;
-  return json({ ...rest, orders: perOrder.length });
+  // The period just before, of the same length, to compare with.
+  const prev = q.get("compare") === "1" ? (await buildReport(me, { from: from - (to - from), to: from, city: q.get("city") ?? undefined })) : null;
+  return json({ ...rest, orders: perOrder.length, prev: prev ? { from: prev.from, to: prev.to, totals: prev.totals } : null });
 });

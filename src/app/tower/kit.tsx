@@ -41,7 +41,7 @@ export const FIX: Record<Rule, string> = {
 /** Short names for each kind of problem, for filters and reports. */
 export const RULE_NAME: Record<string, string> = {
   confirm: "Pharmacy not confirming", customer: "Waiting for customer", rx: "Prescription waiting", rider: "No rider", pickup: "Not picked up", gps: "No rider location",
-  cold: "Cold-chain at risk", riderfail: "Rider can't complete", unreachable: "Customer unreachable", late: "Promise at risk or late", otp: "Wrong delivery codes", sos: "Rider SOS",
+  cold: "Cold-chain at risk", coldtemp: "Cold-chain temperature breach", riderfail: "Rider can't complete", unreachable: "Customer unreachable", late: "Promise at risk or late", otp: "Wrong delivery codes", sos: "Rider SOS",
   stuck: "Stuck order", approval: "Needs approval", storequiet: "Pharmacy paused", cash: "Rider cash over limit", returning: "Going back", delayed: "Delay shown",
 };
 
