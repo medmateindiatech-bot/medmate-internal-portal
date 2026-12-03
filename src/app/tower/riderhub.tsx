@@ -118,24 +118,21 @@ export function RiderHub({ role, live }: { role: string; live: Live }) {
   const active = filter !== "all" || !!q || states.length > 0;
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
-        {[["all", "All riders", d.counts.total], ["active", "Active now", d.counts.delivering + d.counts.pickup + d.counts.free], ["delivering", "Delivering now", d.counts.delivering], ["pickup", "Going to pickup", d.counts.pickup], ["free", "On duty, free", d.counts.free], ["off", "Off duty", d.counts.off], ["suspended", "Suspended", d.counts.suspended]].map(([k, t, c]) => (
-          <button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(String(k))} className={`rounded-xl px-3 py-2 text-left ${filter === k ? "bg-forest text-white" : "bg-surface ring-1 ring-line"}`}><span className="block text-xs opacity-80">{t}</span><b className="text-lg">{c}</b></button>
-        ))}
-      </div>
-      <Box title={`Waiting for a rider · ${waiting.length}`} note={`${freeNow} on duty and free right now.`}>
-        {waiting.length === 0 ? <p className="t-caption text-muted">Every packed order has a rider.</p> : <div className="flex flex-wrap gap-1.5">{[...waiting].sort((a, b) => (a.stageAt[1] ?? a.at) - (b.stageAt[1] ?? b.at)).map((o) => <button key={o.id} type="button" onClick={() => live.open(o.id)} className="rounded-lg bg-surface-2 px-3 py-1.5 text-left text-sm hover:bg-mint-50">#{o.id} · {o.phName}{o.speed === "express" ? " · Express" : ""}{o.pay === "cod" ? ` · cash ${inr(o.total)}` : ""} <span className="t-caption text-muted">· packed {ago(snap.now - (o.stageAt[1] ?? o.at))}</span></button>)}</div>}
-      </Box>
       <Tiles items={tiles} cols="lg:grid-cols-6" />
+      {waiting.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-gold-100 px-3 py-2 ring-1 ring-gold">
+          <b className="text-sm text-gold-ink">{waiting.length} packed order{waiting.length === 1 ? "" : "s"} waiting for a rider</b><span className="t-caption text-gold-ink">· {freeNow} on duty and free</span>
+          <div className="flex flex-wrap gap-1.5">{[...waiting].sort((a, b) => (a.stageAt[1] ?? a.at) - (b.stageAt[1] ?? b.at)).map((o) => <button key={o.id} type="button" onClick={() => live.open(o.id)} className="rounded-lg bg-surface px-2.5 py-1 text-left text-[13px] ring-1 ring-line hover:ring-green">#{o.id} · {o.phName}{o.speed === "express" ? " · Express" : ""}{o.pay === "cod" ? ` · cash ${inr(o.total)}` : ""} <span className="text-muted">· {ago(snap.now - (o.stageAt[1] ?? o.at))}</span></button>)}</div>
+        </div>
+      )}
       <Box title={`Riders · ${shown.length} of ${rows.length}`} right={<Pills<Period> label="Period" value={period} set={setPeriod} options={[["today", "Today"], ["7", "Last 7 days"], ["30", "Last 30 days"]]} />}
         note={`Now, cash, trips in hand and today's figures refresh every 15 seconds; trips given to pay cover ${label} (every minute). Cash orders stop being offered to a rider holding more than ${inr(snap.riderCashLimit)} until they hand it in. Open a rider for their profile, every trip, money, complaints and concerns.`}>
         <div className="mb-3 space-y-2">
+          <Pills label="Status" value={filter} set={setFilter} options={[["all", "All", d.counts.total], ["active", "Active now", d.counts.delivering + d.counts.pickup + d.counts.free], ["delivering", "Delivering", d.counts.delivering], ["pickup", "Going to pickup", d.counts.pickup], ["free", "Free", d.counts.free], ["off", "Off duty", d.counts.off], ["suspended", "Suspended", d.counts.suspended]] as [string, string, number][]} />
           <FilterBar active={active} clear={() => { setFilter("all"); setQ(""); setF({ sos: false, over: false, cash: false, papers: false, lost: false, concerns: false, low: false, noApp: false, idle: false, noVehicle: false }); }}>
             <Search value={q} set={setQ} placeholder="Name, last 4 digits, vehicle, order" />
-          </FilterBar>
-          <div className="flex flex-wrap gap-1.5">
             {([["sos", "SOS"], ["over", "Cash over limit"], ["cash", "Holding cash"], ["papers", "Papers to check"], ["lost", "Not seen 5+ min or no location"], ["concerns", "Open concerns"], ["low", "Low ratings or complaints"], ["idle", "Free, no delivery today"], ["noApp", "No rider app"], ["noVehicle", "No vehicle on record"]] as [keyof typeof f, string][]).map(([k, t]) => <Toggle key={k} on={f[k]} set={(v) => setF({ ...f, [k]: v })}>{t} ({n(k)})</Toggle>)}
-          </div>
+          </FilterBar>
           <Err e={perf.err} />
         </div>
         <DataTable rows={shown} cols={cols} rowKey={(r) => `${r.key}-${r.name}`} initialSort={["status", "asc"]} csvName={`riders-${period}`} empty="No rider matches these filters."

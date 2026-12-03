@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { actionName, ago, Button, Chip, clock, EscChip, field, FIX, inr, LEVEL, post, promise, RULE_NAME, SPEED, STAGE, type LogLine, type Prob, type Snap, type TowerOrder } from "./kit";
-import { countBy, DataTable, FilterBar, Pills, Search, Sel, Tiles, Toggle, textMatch, useUrlState, type Col } from "./grid";
+import { countBy, DataTable, FilterBar, Pills, Search, Seg, Sel, Tiles, Toggle, textMatch, useUrlState, type Col } from "./grid";
 import { Err, iso, useOps } from "./ops";
 
 type Open = (id: string) => void;
@@ -119,12 +119,14 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
         ["People on problems", claimers.length], ["Being watched", grey],
       ]} />
       {claimers.length > 0 && <p className="t-caption text-ink-2"><span className="text-muted">Who has what: </span>{claimers.map(([k, , n]) => <button key={k} type="button" className={`mr-3 hover:underline ${who === k ? "font-bold text-forest" : ""}`} onClick={() => setWho(who === k ? "" : k)}>{k} <b>{n}</b></button>)}</p>}
-      <Pills label="View" value={view} set={setView} options={[["open", "Open now", list.length], ["table", "Table", list.length], ["history", "History"]]} />
-      {view === "history" ? <ProblemHistory snap={snap} open={open} /> : <>
       <div className="flex flex-wrap items-center gap-2">
-        <Pills<QFilter> label="Show" value={f} set={setF} options={(["all", "unclaimed", "mine", "red", "esc"] as QFilter[]).map((k) => [k, { all: "All", unclaimed: "Unclaimed", mine: "Mine", red: "Urgent only", esc: "Escalated" }[k], filtered.filter((p) => pill(k, p)).length])} />
-        <label className="t-caption ml-auto flex items-center gap-2 text-ink-2"><input type="checkbox" checked={showGrey} onChange={(e) => setShowGrey(e.target.checked)} /> Show {grey} being watched</label>
+        {view !== "history" && <Pills<QFilter> label="Show" value={f} set={setF} options={(["all", "unclaimed", "mine", "red", "esc"] as QFilter[]).map((k) => [k, { all: "All", unclaimed: "Unclaimed", mine: "Mine", red: "Urgent only", esc: "Escalated" }[k], filtered.filter((p) => pill(k, p)).length])} />}
+        <div className="ml-auto flex flex-wrap items-center gap-3">
+          {view !== "history" && <label className="t-caption flex items-center gap-2 text-ink-2"><input type="checkbox" checked={showGrey} onChange={(e) => setShowGrey(e.target.checked)} /> Show {grey} being watched</label>}
+          <Seg label="View" value={view} set={setView} options={[["open", "Cards"], ["table", "Table"], ["history", "History"]]} />
+        </div>
       </div>
+      {view === "history" ? <ProblemHistory snap={snap} open={open} /> : <>
       <FilterBar active={active} clear={clear}>
         <Search value={q} set={setQ} placeholder="Order, pharmacy, rider, area…" />
         <Sel label="Problem type" all="Every problem type" value={rule} set={setRule} options={types} />
@@ -142,13 +144,6 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
           {([["urgent", "Most urgent first"], ["oldest", "Waiting longest first"], ["newest", "Newest first"], ["late", "Closest to late first"], ["pharmacy", "By pharmacy"], ["type", "By problem type"]] as const).map(([k, t]) => <option key={k} value={k}>Sort: {t}</option>)}
         </select>
       </FilterBar>
-      {types.length > 1 && (
-        <p className="t-caption flex flex-wrap gap-x-3 gap-y-1 text-ink-2">
-          <span className="text-muted">By type:</span>
-          {[...types].sort((a, b) => b[2] - a[2]).map(([k, t, n]) => <button key={k} type="button" className={`underline-offset-2 hover:underline ${rule === k ? "font-bold text-forest" : ""}`} onClick={() => setRule(rule === k ? "" : k)}>{t} <b>{n}</b></button>)}
-        </p>
-      )}
-      {view === "open" && list.length > 0 && <p className="t-caption hidden text-muted lg:block">Keys: <kbd className="font-semibold">j</kbd> / <kbd className="font-semibold">k</kbd> move · <kbd className="font-semibold">Enter</kbd> open · <kbd className="font-semibold">c</kbd> claim · <kbd className="font-semibold">?</kbd> all shortcuts</p>}
       {view === "table" ? <DataTable rows={list} cols={tcols} rowKey={(p) => p.id} initialSort={["level", "asc"]} csvName="problems" rowClass={(p) => (p.level === "red" && !snap.claims[p.id] ? "bg-red-bg/40" : "")} empty={active || f !== "all" ? "Nothing matches these filters." : "Nothing needs a person right now."} /> : list.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-line-2 bg-surface px-6 py-14 text-center">
           <p className="t-h3">{active || f !== "all" ? "Nothing matches these filters" : "Nothing needs a person right now"}</p>
@@ -190,7 +185,7 @@ export function Queue({ snap, open, onDone, goTab }: { snap: Snap; open: Open; o
           })}
         </ul>
       )}
-      <p className="t-caption text-muted">Showing {list.length} of {snap.problems.length} problems{!showGrey && grey ? ` (${grey} being watched are hidden)` : ""}.</p>
+      <p className="t-caption flex flex-wrap gap-x-4 text-muted"><span>Showing {list.length} of {snap.problems.length} problems{!showGrey && grey ? ` (${grey} being watched are hidden)` : ""}.</span>{view === "open" && list.length > 0 && <span className="hidden lg:inline">Keys: <kbd className="font-semibold">j</kbd>/<kbd className="font-semibold">k</kbd> move · <kbd className="font-semibold">Enter</kbd> open · <kbd className="font-semibold">c</kbd> claim · <kbd className="font-semibold">?</kbd> all shortcuts</span>}</p>
       </>}
     </div>
   );

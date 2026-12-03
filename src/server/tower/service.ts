@@ -235,7 +235,8 @@ export async function snapshot(me: Staff, cityId?: string) {
       deliveredToday: delivered.length, onTimePct: delivered.length ? Math.round((onTime / delivered.length) * 100) : null,
       cancelledToday: orders.filter((o) => o.status === "cancelled").length,
       escalated: Object.values(esc).filter((e) => e.level > 0).length, toManager: Object.values(esc).filter((e) => e.level === 2).length,
-      needsPerson: live.length ? Math.round((new Set(problems.filter((p) => p.level !== "grey").map((p) => p.orderId)).size / live.length) * 100) : 0,
+      // Share of live orders with an open problem (pharmacy and rider problems have no order, so they are not counted).
+      needsPerson: live.length ? Math.round((live.filter((o) => problems.some((p) => p.level !== "grey" && p.orderId === o.id)).length / live.length) * 100) : 0,
     },
   };
 }

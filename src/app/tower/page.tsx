@@ -19,7 +19,7 @@ import { Activity, Board, Handover, Queue } from "./views";
 import { Pharmacies } from "./pharmacies";
 import { filterParams, ViewsBar, type View, type ViewsData } from "./saved-views";
 import { URL_EVENT } from "./grid";
-import { LiveDot, navCounts, Palette, Shortcuts, TAB_LIST, tabLabel, TIcon, TOP_ORDER, useShortcuts, type Tab } from "./shell";
+import { LiveDot, navCounts, Palette, Shortcuts, TAB_LIST, TabRow, tabLabel, TIcon, useShortcuts, type Tab } from "./shell";
 
 
 /**
@@ -284,10 +284,10 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
           <div className="flex items-center gap-3"><Wordmark size={22} dark /><span className="t-eyebrow text-gold">Control Tower</span></div>
           <h1 className="sr-only">{tabLabel(tab)}</h1>
           {s && (
-            <div className="flex flex-wrap gap-2 text-sm" role="list" aria-label="Right now">
+            <div className="-mx-3 flex w-[calc(100%+1.5rem)] gap-2 overflow-x-auto px-3 text-sm [scrollbar-width:none] sm:mx-0 sm:w-auto sm:flex-wrap sm:overflow-visible sm:px-0" role="list" aria-label="Right now">
               {kpis.map((x) => (
                 <button key={x.k} type="button" role="listitem" onClick={() => (x.params ? show(x.to, x.params, true) : setTab(x.to))} title={`${x.hint}. Opens ${tabLabel(x.to)}.`}
-                  className={`rounded-lg px-2.5 py-1 text-left transition hover:ring-2 hover:ring-gold/70 ${x.tone === "red" ? "bg-[#c2392d] text-white" : x.tone === "amber" ? "bg-gold text-[#1b3d29]" : "bg-white/10"}`}>
+                  className={`shrink-0 rounded-lg px-2.5 py-1 text-left transition hover:ring-2 hover:ring-gold/70 ${x.tone === "red" ? "bg-[#c2392d] text-white" : x.tone === "amber" ? "bg-gold text-[#1b3d29]" : "bg-white/10"}`}>
                   <span className="block text-[11px] leading-tight opacity-80">{x.k}</span><span className="block font-bold leading-tight tabular-nums">{x.v}</span>
                 </button>
               ))}
@@ -325,27 +325,15 @@ function Shell({ me, onOut }: { me: Me; onOut: (why?: string) => void }) {
             </div>
           </div>
         </div>
-        <nav className="flex gap-1 overflow-x-auto px-4" aria-label="Control tower sections">
-          {TOP_ORDER.map((k) => {
-            const c = counts[k];
-            const on = tab === k;
-            return (
-              <button key={k} type="button" onClick={() => setTab(k)} aria-current={on ? "page" : undefined} title={`g then ${TAB_LIST.find((x) => x.k === k)?.key}`}
-                className={`flex items-center gap-1.5 whitespace-nowrap rounded-t-xl px-4 py-2 text-sm font-semibold ${on ? "bg-page text-ink" : "text-mint-200 hover:text-white"}`}>
-                {tabLabel(k)}
-                {c && <span className={`min-w-5 rounded-full px-1.5 text-center text-[11px] font-bold leading-[18px] tabular-nums ${c.tone === "red" ? "bg-[#c2392d] text-white" : c.tone === "gold" ? "bg-gold text-[#1b3d29]" : on ? "bg-surface-3 text-ink" : "bg-white/15 text-white"}`}>{c.n}</span>}
-              </button>
-            );
-          })}
-        </nav>
+        <TabRow tab={tab} setTab={setTab} counts={counts} />
       </header>
 
       <main className="flex-1 px-3 py-4 sm:px-5 [&_[data-q]]:scroll-mt-48" id="tower-main">
           {err && <p role="status" className={`t-caption mb-3 rounded-lg px-3 py-2 font-semibold ${stale ? "bg-gold-100 text-gold-ink" : "bg-red-bg text-red"}`}>{err}</p>}
           {s && s.escalated > 0 && !(tab === "queue" && new URLSearchParams(typeof window === "undefined" ? "" : window.location.search).get("f") === "esc") && (
-            <div role="alert" className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-[#c2392d] px-4 py-2.5 text-sm text-white shadow-sh1">
+            <div role="alert" className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-[#c2392d] px-3 py-1.5 text-[13px] text-white shadow-sh1">
               <span className="font-bold">↑ {s.escalated} urgent problem{s.escalated === 1 ? "" : "s"} escalated</span>
-              <span className="opacity-90">{s.toManager ? `${s.toManager} reached the city manager. ` : ""}Nobody is working on {s.escalated === 1 ? "it" : "them"}; taking one stops its escalation.</span>
+              <span className="hidden opacity-90 sm:inline">{s.toManager ? `${s.toManager} reached the city manager. ` : ""}Nobody is working on {s.escalated === 1 ? "it" : "them"}; taking one stops its escalation.</span>
               <button type="button" onClick={() => show("queue", "f=esc", true)} className="ml-auto rounded-lg bg-white px-3 py-1 text-[13px] font-semibold text-[#c2392d] hover:bg-white/90">Show {s.escalated === 1 ? "it" : "them"}</button>
             </div>
           )}

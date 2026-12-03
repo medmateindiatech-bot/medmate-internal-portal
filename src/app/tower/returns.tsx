@@ -96,10 +96,8 @@ export function Returns({ snap, onDone, open }: { snap: Snap; onDone: (m: string
           <Sel label="Pharmacy" all="Any pharmacy" value={sel.pharmacy} set={S("pharmacy")} options={countBy(items, (r) => r.pharmacy)} />
           <Sel label="Delivered by" all="Any rider" value={sel.rider} set={S("rider")} options={countBy(items, (r) => r.rider)} />
           <Sel label="Refunded to" all="Any refund method" value={sel.refundTo} set={S("refundTo")} options={countBy(items, (r) => r.refundTo, (k) => (k === "wallet" ? "MedMate Money" : "Original payment"))} />
-        </FilterBar>
-        <div className="flex flex-wrap gap-1.5">
           {([["pickupDue", "Rider still to collect"], ["picked", "Item collected"], ["approval", "Waiting for a second person"], ["cash", "Cash orders"], ["note", "Customer wrote a note"]] as [keyof typeof NORET, string][]).map(([k, t]) => <Toggle key={k} on={f[k]} set={(v) => setF({ ...f, [k]: v })}>{t} ({n(k)})</Toggle>)}
-        </div>
+        </FilterBar>
       </div>
       <Box title={`Waiting for you · ${cards.length}${cards.length !== snap.returns.length ? ` of ${snap.returns.length}` : ""}`} right={snap.returns.length > 1 ? <select className={`${field} h-8`} value={cardSort} onChange={(e) => setCardSort(e.target.value)} aria-label="Sort returns waiting"><option value="oldest">Oldest first</option><option value="newest">Newest first</option><option value="value">Highest value first</option><option value="pharmacy">By pharmacy</option></select> : undefined}
         note="Customers can report a problem up to 2 days after delivery. The pharmacist's judgement decides; opened and cold-chain items are not taken back for resale.">

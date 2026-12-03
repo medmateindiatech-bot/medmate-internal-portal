@@ -106,7 +106,7 @@ export default function LiveMap({ snap, open, partners, showLive = true, orders,
       {/* Leaflet adds its own classes to the map element, so anything that changes goes on this wrapper instead. */}
       {/* isolate: Leaflet's panes use z-index 400+, which would otherwise slide over the tower's sticky header. */}
       <div className={`isolate ${onPick ? "[&_.leaflet-grab]:!cursor-crosshair [&_.leaflet-interactive]:!cursor-crosshair" : ""}`}>
-        <div ref={el} className="h-[60dvh] min-h-[420px] w-full overflow-hidden rounded-2xl border border-line" />
+        <div ref={el} className="h-[calc(100dvh-15rem)] min-h-[420px] w-full overflow-hidden rounded-2xl border border-line" />
       </div>
       <p className="t-caption flex flex-wrap gap-4 text-muted">
         <span>White tiles: pharmacies</span><span><b style={{ color: KIND_STYLE.hospital.bg }}>■ H</b> hospitals</span><span><b style={{ color: KIND_STYLE.nursing_home.bg }}>■ N</b> nursing homes</span><span><b style={{ color: KIND_STYLE.clinic.bg }}>■ C</b> doctor clinics</span><span>CRM · e-Rx · Both: MedMate software in use</span><span>Faded: paused or closed today</span>

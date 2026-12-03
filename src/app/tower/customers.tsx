@@ -94,10 +94,8 @@ export function Customers({ role, openKey }: { role: string; openKey?: string | 
             <Sel label="Number of orders" all="Any number of orders" value={count} set={setCount} options={[["0", "No orders", rows.filter((c) => c.orders === 0).length], ["1", "1 order (first-timers)", rows.filter((c) => c.orders === 1).length], ["2", "2+ orders (repeat)", rows.filter((c) => c.orders >= 2).length], ["5", "5+ orders", rows.filter((c) => c.orders >= 5).length]]} />
             <Sel label="Area" all="All areas" value={area} set={setArea} options={countBy(rows, (c) => c.locality)} />
             <Sel label="Usual pharmacy" all="Any usual pharmacy" value={pharm} set={setPharm} options={countBy(rows, (c) => c.usualPharmacy)} />
-          </FilterBar>
-          <div className="flex flex-wrap gap-1.5">
             {([["live", "Order in progress"], ["open", "Open complaint"], ["overdue", "Complaint overdue"], ["toPay", "Refund to pay"], ["chat", "Chat waiting"], ["wallet", "Has MedMate Money"], ["cod", "Pays cash"], ["low", "Gave a low rating"], ["returns", "Returned something"], ["rx", "Has prescriptions"], ["noName", "No name yet"]] as [keyof typeof NOFLAGS, string][]).map(([k, t]) => <Toggle key={k} on={f[k]} set={(v) => setF({ ...f, [k]: v })}>{t} ({n(k)})</Toggle>)}
-          </div>
+          </FilterBar>
           <Err e={err} />
           {d && d.more > 0 && <p className="t-caption text-muted">Showing the 2,000 most recent; search to find the other {d.more}.</p>}
         </div>
@@ -203,12 +201,15 @@ export function SupportChat({ role, me, toCustomer }: { role: string; me: string
     a.href = URL.createObjectURL(new Blob(["﻿" + [head.join(","), ...body].join("\n")], { type: "text/csv;charset=utf-8" }));
     a.download = `support-chats-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
+  // On a wide screen the first conversation opens by itself, as in an email inbox, so the right side is never empty.
+  const first = shown[0]?.key;
+  useEffect(() => { if (!open && first && window.matchMedia("(min-width: 1024px)").matches) setOpen(first); }, [open, first, setOpen]);
   return (
     <div className="space-y-4">
       {d && <Tiles items={tiles} cols="lg:grid-cols-8" />}
       <div className="grid gap-4 lg:grid-cols-[420px_1fr]">
         <Box title={`Conversations${d ? ` · ${shown.length} of ${items.length}` : ""}`}
-          note={d ? `Conversations appear here once the customer app's chat is connected; that part is not built yet. Waiting ${replyMin}+ minutes turns red. Search looks in names, the last 4 digits, order numbers and what was written.` : undefined}>
+          note={d ? `Waiting ${replyMin}+ minutes turns red. Search looks in names, the last 4 digits, order numbers and what was written. (Customers' own chat in the app is not connected yet.)` : undefined}>
           <div className="mb-3 space-y-2">
             <Pills<ChatStatus> label="Status" value={status} set={setStatus} options={[["all", "All", base.length], ["waiting", "Waiting", base.filter((t) => t.status === "waiting").length], ["answered", "Answered", base.filter((t) => t.status === "answered").length], ["closed", "Closed", base.filter((t) => t.status === "closed").length]]} />
             <FilterBar active={active} clear={() => { setStatus("all"); setQ(""); setWho(""); setPeriod(""); setF(NOCHAT); }}>
@@ -216,10 +217,8 @@ export function SupportChat({ role, me, toCustomer }: { role: string; me: string
               <Sel label="With" all="Anyone" value={who} set={setWho} options={[["-", "Nobody yet", items.filter((t) => !t.assigned).length], ...people]} />
               <Sel label="Last message" all="Any time" value={period} set={setPeriod} options={[["today", "Today"], ["7", "Last 7 days"], ["30", "Last 30 days"]]} />
               <select className={`${field} h-8`} value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort">{SORTS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
-            </FilterBar>
-            <div className="flex flex-wrap gap-1.5">
               {([["late", `Waiting ${replyMin}+ min`], ["mine", "Mine"], ["nobody", "Nobody has taken"], ["lastCustomer", "Customer wrote last"], ["unseen", "Reply not seen yet"], ["order", "About an order"], ["hasCase", "Became a case"]] as [keyof typeof NOCHAT, string][]).map(([k, t]) => <Toggle key={k} on={f[k]} set={(v) => setF({ ...f, [k]: v })}>{t} ({n(k)})</Toggle>)}
-            </div>
+            </FilterBar>
             {shown.length > 0 && <button type="button" className="t-caption font-semibold text-green-700 underline" onClick={download}>Download CSV of these {shown.length}</button>}
           </div>
           <Err e={err} />
@@ -238,7 +237,7 @@ export function SupportChat({ role, me, toCustomer }: { role: string; me: string
             </button></li>;
           })}</ul>)}
         </Box>
-        {open ? <Thread key={open} k={open} role={role} quick={d?.quick ?? []} toCustomer={toCustomer} /> : <Box title="Choose a conversation"><p className="t-caption text-muted">Pick a conversation on the left.</p></Box>}
+        {open ? <Thread key={open} k={open} role={role} quick={d?.quick ?? []} toCustomer={toCustomer} /> : <Box title="Choose a conversation"><p className="t-caption text-muted">{shown.length ? "Pick a conversation on the left." : "No conversation to show with these filters."}</p></Box>}
       </div>
     </div>
   );
@@ -256,7 +255,7 @@ function Thread({ k, role, quick, toCustomer }: { k: string; role: string; quick
   return (
     <Box title={d.name} note={`${d.phoneMasked} · started ${when(d.startedAt)}${d.assigned ? ` · with ${d.assigned}` : ""}${d.caseId ? " · case opened" : ""}`}
       right={<span className="flex flex-wrap gap-1"><Button small tone="ghost" onClick={() => toCustomer(d.customerKey)}>Customer profile</Button>{can && !d.assigned && <Button small tone="ghost" onClick={async () => { await peopleAct({ action: "chat_set", key: k, assign: true }); reload(); }}>Take it</Button>}{can && d.status !== "closed" && <Button small tone="secondary" onClick={async () => { await peopleAct({ action: "chat_set", key: k, close: true }); reload(); }}>Close chat</Button>}</span>}>
-      <div className="mb-3 max-h-[50vh] space-y-2 overflow-y-auto rounded-xl bg-surface-2 p-3">
+      <div className="mb-3 max-h-[60vh] min-h-48 space-y-2 overflow-y-auto rounded-xl bg-surface-2 p-3">
         {d.msgs.map((m: Any) => (
           <div key={m.id} className={`flex ${m.from === "customer" ? "justify-start" : "justify-end"}`}>
             <div className={`max-w-[75%] rounded-2xl px-3 py-2 text-sm ${m.from === "customer" ? "bg-surface" : m.from === "auto" ? "bg-mint-50 italic text-ink-2" : "bg-forest text-white"}`}>

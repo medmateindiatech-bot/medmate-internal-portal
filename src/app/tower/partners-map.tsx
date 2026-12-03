@@ -47,6 +47,7 @@ export function MapTab({ snap, open }: { snap: Snap; open: (id: string) => void 
   const [routes, setRoutes] = useUrlState("routes", true);
   const [riders, setRiders] = useUrlState("riders", true);
   const [fitKey, setFitKey] = useState(0);
+  const [filters, setFilters] = useState(false);
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
   const [form, setForm] = useState<Draft | null>(null);
   const [picking, setPicking] = useState(false);
@@ -161,7 +162,14 @@ export function MapTab({ snap, open }: { snap: Snap; open: (id: string) => void 
         <Toggle on={riders} set={setRiders}>Riders</Toggle>
         <Toggle on={routes} set={setRoutes}>Pharmacy-to-door lines</Toggle>
         <Button small tone="ghost" onClick={() => setFitKey((n) => n + 1)}>Fit map to what is shown</Button>
+        <span className="ml-auto flex flex-wrap gap-2">
+          <button type="button" onClick={() => setFilters(!filters)} aria-expanded={filters} className={`h-8 rounded-full px-3 text-[13px] font-semibold ${liveActive || stage !== "all" || area || status || sw || q ? "bg-gold-100 text-gold-ink ring-1 ring-gold" : "border border-line-2 bg-surface text-ink-2 hover:border-green"}`}>
+            {filters ? "Hide map filters" : liveActive || stage !== "all" || area || status || sw || q ? "Map filters · on" : "Map filters"}
+          </button>
+          {d?.canEdit && !form && <Button small onClick={() => edit()}>Add hospital, nursing home or clinic</Button>}
+        </span>
       </div>
+      {(filters || liveActive || stage !== "all" || (area || status || sw || q)) && <div className="space-y-2">
       {show.live && (
         <div className="space-y-2 rounded-2xl border border-line bg-surface p-3">
           <p className="t-caption font-bold text-ink-2">Live orders on the map</p>
@@ -179,16 +187,16 @@ export function MapTab({ snap, open }: { snap: Snap; open: (id: string) => void 
           </FilterBar>
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="t-caption font-bold text-ink-2">Partners:</span>
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface p-3">
+        <span className="t-caption font-bold text-ink-2">Hospitals, nursing homes and clinics:</span>
         <select className={`${field} h-8`} value={area} onChange={(e) => setArea(e.target.value)} aria-label="Area"><option value="">All areas</option>{areas.map((a) => <option key={a}>{a}</option>)}</select>
         <select className={`${field} h-8`} value={status} onChange={(e) => setStatus(e.target.value as typeof status)} aria-label="Status"><option value="">Any status</option><option value="active">Active</option><option value="off">Paused or closed today</option></select>
         <select className={`${field} h-8`} value={sw} onChange={(e) => setSw(e.target.value)} aria-label="MedMate software">{SW_FILTER.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
         <input className={`${field} h-8 w-60`} placeholder="Search name, area, address, speciality" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search partners" />
         {(area || status || sw || q) && <Button small tone="secondary" onClick={() => { setArea(""); setStatus(""); setSw(""); setQ(""); }}>Clear filters</Button>}
-        {d?.canEdit && !form && <Button small onClick={() => edit()}>Add hospital, nursing home or clinic</Button>}
         <Err e={err} />
       </div>
+      </div>}
 
       {form && (
         <Box title={form.id ? `Change ${form.name}` : "Add a hospital, nursing home or doctor clinic"} note={picking ? "Click the map where it is. You can also type the latitude and longitude." : undefined}

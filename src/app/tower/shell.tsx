@@ -24,6 +24,85 @@ export const TAB_LIST = NAV.flatMap((g) => g.items.map(([k, label, icon, key]) =
 /** The order of the tab row across the top (as the tower has always had it). */
 export const TOP_ORDER: Tab[] = ["queue", "board", "map", "pharmacies", "business", "riders", "customers", "chat", "cases", "returns", "ops", "reports", "compliance", "handover", "activity", "settings"];
 export const tabLabel = (t: Tab) => TAB_LIST.find((x) => x.k === t)?.label ?? "";
+/** Shorter names for the tab row, so more of it fits; the page title and search keep the full name. */
+const SHORT: Partial<Record<Tab, string>> = { business: "Business", chat: "Chat", cases: "Complaints", handover: "Handover", activity: "Activity" };
+
+type Count = { n: number; tone: "red" | "gold" | "plain" };
+const badge = (c: Count, on: boolean) => `min-w-5 rounded-full px-1.5 text-center text-[11px] font-bold leading-[18px] tabular-nums ${c.tone === "red" ? "bg-[#c2392d] text-white" : c.tone === "gold" ? "bg-gold text-[#1b3d29]" : on ? "bg-surface-3 text-ink" : "bg-white/15 text-white"}`;
+
+/**
+ * The tab row across the top. Tabs that don't fit the width go into a "More" menu at the end of the row (the
+ * pattern of Gmail, Jira and GitHub), so no section is ever hidden off the edge; the current tab always shows, in the
+ * row or as the More button's name. On a phone the row scrolls sideways instead.
+ */
+export function TabRow({ tab, setTab, counts }: { tab: Tab; setTab: (t: Tab) => void; counts: Partial<Record<Tab, Count>> }) {
+  const box = useRef<HTMLDivElement>(null);
+  const measure = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState(TOP_ORDER.length);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const calc = () => {
+      const w = box.current?.clientWidth ?? 0;
+      const items = [...(measure.current?.children ?? [])] as HTMLElement[];
+      if (!w || !items.length || window.innerWidth < 640) { setFit(TOP_ORDER.length); return; }
+      const widths = items.map((e) => e.offsetWidth + 4);
+      const total = widths.reduce((a, b) => a + b, 0);
+      if (total <= w) { setFit(TOP_ORDER.length); return; }
+      let used = 150, n = 0; // room for "More: Complaints ▾"
+      while (n < widths.length && used + widths[n] <= w) used += widths[n++];
+      setFit(Math.max(3, n));
+    };
+    calc();
+    const ro = new ResizeObserver(calc);
+    if (box.current) ro.observe(box.current);
+    return () => ro.disconnect();
+  }, [counts]);
+  const shown = TOP_ORDER.slice(0, fit), rest = TOP_ORDER.slice(fit);
+  const restOn = rest.includes(tab);
+  const restCount = rest.reduce<Count | null>((a, k) => { const c = counts[k]; if (!c) return a; return { n: (a?.n ?? 0) + c.n, tone: a?.tone === "red" || c.tone === "red" ? "red" : a?.tone === "gold" || c.tone === "gold" ? "gold" : "plain" }; }, null);
+  const btn = (k: Tab) => {
+    const c = counts[k], on = tab === k;
+    return (
+      <button key={k} type="button" onClick={() => setTab(k)} aria-current={on ? "page" : undefined} title={`${tabLabel(k)} (g then ${TAB_LIST.find((x) => x.k === k)?.key})`}
+        className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-xl px-3.5 py-2 text-sm font-semibold ${on ? "bg-page text-ink" : "text-mint-200 hover:text-white"}`}>
+        {SHORT[k] ?? tabLabel(k)}{c && <span className={badge(c, on)}>{c.n}</span>}
+      </button>
+    );
+  };
+  return (
+    <div ref={box} className="relative px-3 sm:px-4">
+      <div ref={measure} aria-hidden className="pointer-events-none invisible absolute flex gap-1">{TOP_ORDER.map((k) => <span key={k} className="flex items-center gap-1.5 whitespace-nowrap px-3.5 py-2 text-sm font-semibold">{SHORT[k] ?? tabLabel(k)}{counts[k] && <span className="min-w-5 px-1.5 text-[11px]">{counts[k]!.n}</span>}</span>)}</div>
+      <nav className="flex gap-1 overflow-x-auto [scrollbar-width:none] sm:overflow-visible" aria-label="Control tower sections">
+        {shown.map(btn)}
+        {rest.length > 0 && (
+          <div className="relative shrink-0">
+            <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="menu" aria-current={restOn ? "page" : undefined}
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-t-xl px-3.5 py-2 text-sm font-semibold ${restOn ? "bg-page text-ink" : "text-mint-200 hover:text-white"}`}>
+              {restOn ? `More: ${SHORT[tab] ?? tabLabel(tab)}` : "More"}{restCount && !restOn && <span className={badge(restCount, false)}>{restCount.n}</span>}<span aria-hidden className="text-[10px]">▾</span>
+            </button>
+            {open && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+                <div role="menu" className="absolute right-0 top-10 z-50 w-60 overflow-hidden rounded-xl bg-surface py-1 text-ink shadow-sh3 ring-1 ring-line">
+                  {rest.map((k) => {
+                    const t = TAB_LIST.find((x) => x.k === k)!, c = counts[k];
+                    return (
+                      <button key={k} type="button" role="menuitem" onClick={() => { setOpen(false); setTab(k); }} aria-current={tab === k ? "page" : undefined}
+                        className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm hover:bg-surface-2 ${tab === k ? "font-bold text-ink" : "text-ink-2"}`}>
+                        <TIcon name={t.icon} size={16} />{t.label}
+                        <span className="ml-auto flex items-center gap-2">{c && <span className={badge(c, true)}>{c.n}</span>}<kbd className="t-micro rounded border border-line-2 px-1">g {t.key}</kbd></span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </nav>
+    </div>
+  );
+}
 
 /** Icons the shared set doesn't have. */
 const EXTRA: Record<string, string> = {
@@ -45,11 +124,11 @@ export function TIcon({ name, size = 18, className = "" }: { name: string; size?
 }
 
 /** Counts shown on the navigation: what is waiting for a person in each section. */
-export function navCounts(snap: Snap | null): Partial<Record<Tab, { n: number; tone: "red" | "gold" | "plain" }>> {
+export function navCounts(snap: Snap | null): Partial<Record<Tab, Count>> {
   if (!snap) return {};
   const red = snap.problems.filter((p) => p.level === "red").length;
   const open = snap.problems.filter((p) => p.level !== "grey").length;
-  const out: Partial<Record<Tab, { n: number; tone: "red" | "gold" | "plain" }>> = {};
+  const out: Partial<Record<Tab, Count>> = {};
   if (open) out.queue = { n: open, tone: red ? "red" : "gold" };
   if (snap.chatsWaiting) out.chat = { n: snap.chatsWaiting, tone: "gold" };
   if (snap.returns.length) out.returns = { n: snap.returns.length, tone: "plain" };

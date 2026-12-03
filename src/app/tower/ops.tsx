@@ -35,10 +35,22 @@ export async function opsAct(body: Any): Promise<{ error: string | null; data: A
 export const Box = ({ title, note, right, children }: { title: string; note?: string; right?: React.ReactNode; children: React.ReactNode }) => (
   <section className="rounded-2xl border border-line bg-surface p-4">
     <div className="mb-1 flex flex-wrap items-center gap-2"><h3 className="t-title flex-1">{title}</h3>{right}</div>
-    {note && <p className="t-caption mb-3 text-muted">{note}</p>}
+    {note && <Note text={note} />}
     {children}
   </section>
 );
+/** A section's explanation: short ones in full; a long one shows its first sentence and "More" for the rest. */
+function Note({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const cut = text.search(/\.(\s|$)/);
+  const short = text.length <= 140 || cut < 0 || cut > 160 ? null : text.slice(0, cut + 1);
+  return (
+    <p className="t-caption mb-3 text-muted">
+      {open || !short ? text : short}
+      {short && <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="ml-1 font-semibold text-green-700 hover:underline">{open ? "Less" : "More"}</button>}
+    </p>
+  );
+}
 export const Err = ({ e }: { e: string }) => (e ? <p className="t-caption font-bold text-red" role="alert">{e}</p> : null);
 /** Plain text of a table cell, for sorting. */
 const cellText = (n: React.ReactNode): string => {

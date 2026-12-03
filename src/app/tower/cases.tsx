@@ -79,7 +79,7 @@ export function Cases({ role, me }: { role: string; me: string }) {
     { key: "customer", label: "Customer", sort: (x) => x.customer ?? x.last4, csv: (x) => `${x.customer ?? ""} ${x.phone}`, render: (x) => <span className="whitespace-nowrap">{x.customer ?? ""}<span className="t-micro block text-muted">{x.phone}</span></span> },
     { key: "pharmacy", label: "Pharmacy", sort: (x) => x.pharmacy ?? null, csv: (x) => x.pharmacy ?? "", render: (x) => x.pharmacy ?? "–" },
     { key: "rider", label: "Rider", sort: (x) => x.rider ?? null, csv: (x) => x.rider ?? "", render: (x) => x.rider ?? "–" },
-    { key: "text", label: "What they said", csv: (x) => x.text, render: (x) => <span className="line-clamp-2 block max-w-[22rem] text-ink-2" title={x.text}>{x.text}</span> },
+    { key: "text", label: "What they said", csv: (x) => x.text, render: (x) => <span className="line-clamp-2 block min-w-[16rem] max-w-[22rem] text-ink-2" title={x.text}>{x.text}</span> },
     { key: "owner", label: "With", sort: (x) => x.owner ?? null, csv: (x) => x.owner ?? "", render: (x) => x.owner ?? <span className="text-muted">Nobody</span> },
     { key: "notes", label: "Notes", sort: (x) => x.notes.length, csv: (x) => x.notes.length, render: (x) => x.notes.length ? <span>{x.notes.length}<span className="t-micro block text-muted">last {when(x.lastNoteAt)}</span></span> : <span className="text-muted">0</span> },
     { key: "res", label: "Resolved with", sort: (x) => (x.resolution ? RES[x.resolution.kind] : null), csv: (x) => (x.resolution ? `${RES[x.resolution.kind]}${x.resolution.rule ? " (by rule)" : ""}` : ""), render: (x) => x.resolution ? <span>{RES[x.resolution.kind]}{x.resolution.amount ? ` ${inr(x.resolution.amount)}` : ""}{x.resolution.method && x.resolution.kind === "refund" ? <span className="t-micro block text-muted">to {x.resolution.method === "wallet" ? "MedMate Money" : x.resolution.method.toUpperCase()}{x.resolution.rule ? " · by rule" : ""}</span> : x.resolution.rule ? <span className="t-micro block text-muted">by rule</span> : null}</span> : "–" },
@@ -109,10 +109,8 @@ export function Cases({ role, me }: { role: string; me: string }) {
             <Sel label="Pharmacy" all="Any pharmacy" value={sel.pharmacy} set={S("pharmacy")} options={countBy(items, (x) => x.pharmacy)} />
             <Sel label="Rider" all="Any rider" value={sel.rider} set={S("rider")} options={countBy(items, (x) => x.rider)} />
             <Sel label="Resolved with" all="Any outcome" value={sel.res} set={S("res")} options={[["-", "Not resolved yet", items.filter((x) => !x.resolution).length], ...countBy(items, (x) => x.resolution?.kind, (k) => RES[k])]} />
-          </FilterBar>
-          <div className="flex flex-wrap gap-1.5">
             {([["mine", "Mine"], ["nobody", "Nobody has it"], ["order", "About an order"], ["noNotes", "No notes yet"], ["money", "Money given"], ["toPay", "Refund still to pay"], ["rule", "Approved by rule"], ["late", "Resolved late"]] as [keyof typeof NOCASE, string][]).map(([k, t]) => <Toggle key={k} on={f[k]} set={(v) => setF({ ...f, [k]: v })}>{t} ({n(k)})</Toggle>)}
-          </div>
+          </FilterBar>
         </div>}
         {d && <DataTable rows={shown} cols={cols} rowKey={(x) => x.id} initialSort={["due", "asc"]} csvName="complaints" empty={items.length ? "No case matches these filters." : "No cases."}
           rowClass={(x) => (openId === x.id ? "bg-surface-2" : isOver(x) ? "bg-red/5" : "")} />}

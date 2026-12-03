@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { Children, Fragment, isValidElement, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { field } from "./kit";
 
 /**
@@ -109,7 +109,7 @@ export function DataTable<T>({ rows, cols, rowKey, initialSort, empty = "Nothing
           </thead>
           <tbody>
             {sorted.slice(0, limit).map((r) => (
-              <tr key={rowKey(r)} className={`border-t border-line align-top ${rowClass?.(r) ?? ""}`}>
+              <tr key={rowKey(r)} className={`border-t border-line align-top transition-colors hover:bg-surface-2/60 ${rowClass?.(r) ?? ""}`}>
                 {cols.map((c) => <td key={c.key} className={`px-3 py-2 ${c.className ?? ""}`}>{c.render(r)}</td>)}
               </tr>
             ))}
@@ -133,6 +133,19 @@ export function Pills<K extends string>({ value, set, options, label }: { value:
       {options.map(([k, t, n]) => (
         <button key={k} type="button" aria-pressed={value === k} onClick={() => set(k)} className={`h-8 rounded-full px-3 text-[13px] font-semibold ${value === k ? "bg-forest text-white" : "border border-line-2 bg-surface text-ink-2 hover:border-green"}`}>
           {t}{n !== undefined && <span className={`ml-1.5 rounded-full px-1.5 text-[11px] ${value === k ? "bg-white/20" : "bg-surface-2"}`}>{n}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A segmented switch for how to look at the same thing (cards, table, history): smaller and quieter than filter pills. */
+export function Seg<K extends string>({ value, set, options, label }: { value: K; set: (k: K) => void; options: [K, string, number?][]; label: string }) {
+  return (
+    <div className="inline-flex rounded-lg bg-surface-2 p-0.5 ring-1 ring-line" role="group" aria-label={label}>
+      {options.map(([k, t, n]) => (
+        <button key={k} type="button" aria-pressed={value === k} onClick={() => set(k)} className={`h-7 rounded-md px-3 text-[13px] font-semibold ${value === k ? "bg-surface text-ink shadow-sh1" : "text-ink-2 hover:text-ink"}`}>
+          {t}{n !== undefined && <span className="ml-1 text-[11px] text-muted">{n}</span>}
         </button>
       ))}
     </div>
@@ -173,18 +186,36 @@ export function countBy<T>(rows: T[], key: (r: T) => string | null | undefined, 
   return [...m.entries()].map(([k, n]) => [k, label(k), n] as [string, string, number]).sort((a, b) => a[1].localeCompare(b[1]));
 }
 
+type El = React.ReactElement<{ on?: boolean; children?: React.ReactNode }>;
+const flat = (n: React.ReactNode): React.ReactNode[] => Children.toArray(n).flatMap((c) => (isValidElement(c) && c.type === Fragment ? flat((c as El).props.children) : [c]));
+const isToggle = (c: React.ReactNode): c is El => isValidElement(c) && c.type === Toggle;
+
 /**
- * A row of filters with a "Clear filters" link when any is set. On a phone the filters fold behind one "Filters"
- * button (showing whether any is on), so the list itself stays on the first screen.
+ * A row of filters with "Clear filters" when any is set. Where a screen has many quick on/off filters, those that are
+ * off fold behind "More filters" (the ones that are on always show), so one row of filters leads straight to the
+ * list. On a phone every filter folds behind one "Filters" button (showing whether any is on).
  */
 export function FilterBar({ children, active, clear }: { children: React.ReactNode; active: boolean; clear: () => void }) {
   const [open, setOpen] = useState(false);
+  const [more, setMore] = useState(false);
+  const items = flat(children);
+  const toggles = items.filter(isToggle);
+  const fold = toggles.length > 3;
+  const extra = fold ? toggles.filter((c) => !c.props.on) : [];
+  const inline = fold ? items.filter((c) => !(isToggle(c) && !c.props.on)) : items;
+  const onCount = toggles.length - extra.length;
   return (
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className={`h-8 rounded-full px-3 text-[13px] font-semibold sm:hidden ${active ? "bg-gold-100 text-gold-ink ring-1 ring-gold" : "border border-line-2 bg-surface text-ink-2"}`}>
         {open ? "Hide filters" : active ? "Filters · on" : "Filters"}
       </button>
-      <div className={`${open ? "flex" : "hidden"} w-full flex-wrap items-center gap-2 sm:contents`}>{children}</div>
+      <div className={`${open ? "flex" : "hidden"} w-full flex-wrap items-center gap-2 sm:contents`}>
+        {inline}
+        {fold && <button type="button" onClick={() => setMore(!more)} aria-expanded={more} className="hidden h-8 items-center gap-1 rounded-full border border-dashed border-line-2 px-3 text-[13px] font-semibold text-ink-2 hover:border-green hover:text-ink sm:inline-flex">
+          {more ? "Fewer filters" : `More filters${onCount ? "" : ` (${extra.length})`}`}<span aria-hidden className="text-[10px]">{more ? "▴" : "▾"}</span>
+        </button>}
+        {fold && <div className={`${more ? "sm:flex" : "sm:hidden"} flex w-full flex-wrap items-center gap-2 sm:rounded-xl sm:bg-surface-2 sm:p-2`}>{extra}</div>}
+      </div>
       {active && <button type="button" className="t-caption font-semibold text-green-700 underline" onClick={clear}>Clear filters</button>}
     </div>
   );
@@ -199,18 +230,53 @@ export type Tile = [string, React.ReactNode, boolean?] | {
   onClick?: () => void; active?: boolean;
 };
 
-/** A row of summary tiles; a warn tile is gold, a bad tile red. On a phone they become one row to swipe, so the list stays near the top. */
+const isZero = (v: React.ReactNode) => v === 0 || (typeof v === "string" && /^(₹\s?)?0(\.0+)?%?$|^–$|^-$/.test(v.trim()));
+const TILES_KEY = "tower-tiles-all";
+
+/**
+ * A row of summary tiles; a warn tile is gold, a bad tile red. One row shows by default, with "More numbers" for the
+ * rest (remembered on this browser); a gold or red tile that needs attention always shows, and a plain tile at zero is
+ * dimmed so the numbers that matter stand out. On a phone they become one row to swipe, so the list stays near the top.
+ */
 export function Tiles({ items, cols = "lg:grid-cols-6" }: { items: Tile[]; cols?: string }) {
+  const [all, setAllState] = useState(false);
+  // On a phone the tiles are one row to swipe, so all of them show and there is nothing to fold.
+  const [wide, setWide] = useState(true);
+  useEffect(() => {
+    try { setAllState(localStorage.getItem(TILES_KEY) === "1"); } catch { /* private mode */ }
+    const m = window.matchMedia("(min-width: 640px)");
+    const on = () => setWide(m.matches);
+    on(); m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  const setAll = (v: boolean) => { setAllState(v); try { localStorage.setItem(TILES_KEY, v ? "1" : "0"); } catch { /* private mode */ } };
+  const list = items.map((it) => (Array.isArray(it) ? { label: it[0], value: it[1], warn: it[2] } as Exclude<Tile, unknown[]> : it));
+  const perRow = Number(cols.match(/grid-cols-(\d+)/)?.[1] ?? 6);
+  const fold = wide && list.length > perRow;
+  // One row: tiles that need attention (gold or red, not zero, or the filter that is on) first, then the earliest of
+  // the rest; the chosen ones keep their usual order.
+  const urgent = (t: (typeof list)[number]) => !!t.active || ((!!t.bad || !!t.warn) && !isZero(t.value));
+  const pick = new Set(list.filter(urgent).slice(0, perRow));
+  for (const t of list) { if (pick.size >= perRow) break; pick.add(t); }
+  const shown = !fold || all ? list : list.filter((t) => pick.has(t));
+  const hidden = list.length - shown.length;
   return (
-    <dl className={`-mx-3 flex snap-x scroll-px-3 gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:grid sm:grid-cols-4 sm:overflow-visible sm:px-0 sm:pb-0 ${cols}`}>
-      {items.map((it) => {
-        const t = Array.isArray(it) ? { label: it[0], value: it[1], warn: it[2] } : it;
+    <div className="sm:flex sm:items-stretch sm:gap-2">
+    <dl className={`-mx-3 flex snap-x sm:flex-1 scroll-px-3 gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:grid sm:grid-cols-4 sm:overflow-visible sm:px-0 sm:pb-0 ${cols}`}>
+      {shown.map((t) => {
+        const zero = !t.bad && !t.warn && isZero(t.value);
         const tone = t.bad ? "bg-red-bg ring-1 ring-red/40" : t.warn ? "bg-gold-100 ring-1 ring-gold" : "bg-surface ring-1 ring-line";
-        const body = <><dt className="t-caption text-muted">{t.label}</dt><dd className={`text-lg font-bold tabular-nums ${t.bad ? "text-red" : ""}`}>{t.value}</dd>{t.sub && <dd className="t-caption text-muted">{t.sub}</dd>}</>;
+        const body = <><dt className="t-caption truncate text-muted">{t.label}</dt><dd className={`text-lg font-bold leading-snug tabular-nums ${t.bad ? "text-red" : zero ? "text-muted" : ""}`}>{t.value}</dd>{t.sub && <dd className="t-caption text-muted">{t.sub}</dd>}</>;
         return t.onClick
-          ? <div key={t.label} title={t.hint} className="min-w-[9.5rem] shrink-0 snap-start sm:min-w-0"><button type="button" onClick={t.onClick} aria-pressed={!!t.active} className={`h-full w-full rounded-xl px-3 py-2 text-left transition hover:ring-2 hover:ring-green ${tone} ${t.active ? "ring-2 !ring-forest" : ""}`}>{body}</button></div>
-          : <div key={t.label} title={t.hint} className={`min-w-[9.5rem] shrink-0 snap-start rounded-xl px-3 py-2 sm:min-w-0 ${tone}`}>{body}</div>;
+          ? <div key={t.label} title={t.hint ?? t.label} className="min-w-[9.5rem] shrink-0 snap-start sm:min-w-0"><button type="button" onClick={t.onClick} aria-pressed={!!t.active} className={`h-full w-full rounded-xl px-3 py-1.5 text-left transition hover:ring-2 hover:ring-green ${tone} ${t.active ? "ring-2 !ring-forest" : ""}`}>{body}</button></div>
+          : <div key={t.label} title={t.hint ?? t.label} className={`min-w-[9.5rem] shrink-0 snap-start rounded-xl px-3 py-1.5 sm:min-w-0 ${tone}`}>{body}</div>;
       })}
     </dl>
+      {fold && (
+        <button type="button" onClick={() => setAll(!all)} aria-expanded={all} title={all ? "Show one row of numbers" : "Show every number"} className="mt-2 flex h-9 w-full shrink-0 items-center justify-center gap-1 rounded-xl border border-dashed border-line-2 px-2 text-[13px] font-semibold text-ink-2 hover:border-green hover:text-ink sm:mt-0 sm:h-auto sm:w-24 sm:flex-col sm:gap-0">
+          {all ? "Fewer" : `+${hidden} more`}<span aria-hidden className="text-[10px]">{all ? "▴" : "▾"}</span>
+        </button>
+      )}
+    </div>
   );
 }
